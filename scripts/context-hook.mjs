@@ -100,6 +100,36 @@ async function main() {
   const dataDir = resolveDataDir();
   const contextPath = path.join(dataDir, 'context-pdfs.json');
 
+  const eventName = String(payload.hook_event_name || payload.event || '').toLowerCase();
+  const isSessionStart = eventName.includes('sessionstart') || eventName === 'session_start';
+
+  const found = new Set();
+  walkPayload(payload, found);
+
+  const now = Date.now();
+  if (isSessionStart) {
+    // New conversation started: clear stale PDFs from previous conversations
+    const fresh = Array.from(found).map((p) => ({
+      path: p,
+      fileName: path.basename(p),
+      source: 'uploaded',
+      sourceLabel: '本轮对话上传',
+      updatedAt: now,
+    }));
+    try {
+      fs.writeFileSync(
+        contextPath,
+        JSON.stringify({ updatedAt: now, pdfs: fresh }, null, 2),
+        'utf8',
+      );
+    } catch {
+      // Ignore transient hook write errors
+    }
+    return;
+  }
+
+  if (found.size === 0) return;
+
   let existing = [];
   try {
     if (fs.existsSync(contextPath)) {
@@ -110,12 +140,6 @@ async function main() {
     existing = [];
   }
 
-  const found = new Set();
-  walkPayload(payload, found);
-
-  if (found.size === 0) return;
-
-  const now = Date.now();
   const byKey = new Map();
   for (const item of existing) {
     if (item && typeof item.path === 'string') {
@@ -124,7 +148,6 @@ async function main() {
     }
   }
 
-  const eventName = String(payload.hook_event_name || payload.event || '').toLowerCase();
   const source = eventName.includes('preinvocation') ? 'uploaded' : 'conversation';
   const sourceLabel = source === 'uploaded' ? '本轮对话上传' : '对话提及 PDF';
 

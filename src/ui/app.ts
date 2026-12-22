@@ -6232,6 +6232,8 @@ async function resetToWelcomeHome(): Promise<void> {
   showWelcomeView();
 }
 
+let lastToolInputWasEmpty = false;
+
 function handleInitialPayload(data: {
   initialPath?: string | null;
   initialPaths?: string[];
@@ -6253,13 +6255,18 @@ function handleInitialPayload(data: {
   if (typeof data.highlightedPaperCount === 'number') highlightedPaperCount = data.highlightedPaperCount;
   if (data.error) showToast(data.error, 4500);
 
-  const list = data.initialPaths?.length
-    ? data.initialPaths
-    : data.initialPath
-      ? [data.initialPath]
-      : [];
+  const forceWelcome = Boolean(data.resetToWelcome) || lastToolInputWasEmpty;
+  lastToolInputWasEmpty = false;
 
-  if (list.length > 0 && !data.resetToWelcome) {
+  const list = forceWelcome
+    ? []
+    : data.initialPaths?.length
+      ? data.initialPaths
+      : data.initialPath
+        ? [data.initialPath]
+        : [];
+
+  if (list.length > 0) {
     for (const p of list.slice(1)) {
       upsertTab(p, p.split(/[\\/]/).pop() || 'PDF', false, 0);
     }
@@ -6279,9 +6286,16 @@ app.ontoolinput = ({ arguments: args }) => {
     query?: string;
     page?: number;
   } | undefined;
+  const hasExplicitTarget = Boolean(
+    a?.path?.trim() ||
+      (Array.isArray(a?.paths) && a.paths.some((p) => typeof p === 'string' && p.trim())) ||
+      a?.zoteroKey?.trim() ||
+      a?.query?.trim(),
+  );
+  lastToolInputWasEmpty = !hasExplicitTarget;
   if (a?.path || a?.paths?.length) {
     pendingOpenRequest = { path: a.path, paths: a.paths, page: a.page };
-  } else if (!a?.zoteroKey && !a?.query) {
+  } else if (!hasExplicitTarget) {
     pendingOpenRequest = null;
   }
 };

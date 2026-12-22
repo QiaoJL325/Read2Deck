@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -491,7 +492,17 @@ try {
   assert.equal(freshOpenRes.structuredContent.initialPath, null, 'Empty open_pdf_translator({}) must not auto-open previous PDF');
   assert.equal(freshOpenRes.structuredContent.initialPaths.length, 0, 'Empty open_pdf_translator({}) must have empty initialPaths');
   assert.equal(freshOpenRes.structuredContent.resetToWelcome, true, 'Empty open_pdf_translator({}) must signal resetToWelcome');
-  console.log('   OK: Delete highlight, delete history, close PDF & fresh-launch welcome reset verified');
+
+  // Verify SessionStart hook clears stale previous-conversation context-pdfs.json
+  const hookRes = spawnSync(process.execPath, [path.join(rootDir, 'scripts', 'context-hook.mjs')], {
+    input: JSON.stringify({ hook_event_name: 'SessionStart' }),
+    env: { ...process.env, PLUGIN_DATA: tmpDataDir },
+    encoding: 'utf8',
+  });
+  assert.equal(hookRes.status, 0, 'SessionStart hook must exit 0');
+  const clearedCtx = JSON.parse(fs.readFileSync(path.join(tmpDataDir, 'context-pdfs.json'), 'utf8'));
+  assert.equal(clearedCtx.pdfs.length, 0, 'SessionStart hook must clear stale context PDFs from previous conversations');
+  console.log('   OK: Delete highlight, delete history, close PDF, fresh-launch welcome reset & SessionStart cleanup verified');
 
   console.log('8. Testing v1.2.0 desktop/local import improvements (content-hash dedup, Chinese name, quoted/file URI path, readingTheme, remove_recent)...');
   const rawPdfBytes = fs.readFileSync(mock.pdfPath);
