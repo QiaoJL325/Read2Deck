@@ -589,7 +589,7 @@ export function collectStudioPapers(
     const pluginItems = dedupedItems.filter((h) => h.source === 'plugin');
     const currentSessionHighlightCount = pluginItems.filter((h) => !h.isHistorical).length;
     const historicalHighlightCount = pluginItems.filter((h) => Boolean(h.isHistorical)).length;
-    const isHistoricalOnly = !refMeta && pluginItems.length > 0 && currentSessionHighlightCount === 0;
+    const isHistoricalOnly = !refMeta && currentSessionHighlightCount === 0 && dedupedItems.length > 0;
 
     return {
       docId: params.docId,
@@ -821,7 +821,7 @@ export function collectStudioPapers(
       const curCount = combinedPlugin.filter((h) => !h.isHistorical).length;
       const histCount = combinedPlugin.filter((h) => Boolean(h.isHistorical)).length;
       const mergedRefAdded = Boolean(existing.isReferenceAdded || paper.isReferenceAdded);
-      const mergedHistoricalOnly = !mergedRefAdded && combinedPlugin.length > 0 && curCount === 0;
+      const mergedHistoricalOnly = !mergedRefAdded && curCount === 0 && combined.length > 0;
       mergedByIdentity.set(idKey, {
         ...existing,
         sourcePath: preferNewSource ? paper.sourcePath : existing.sourcePath,

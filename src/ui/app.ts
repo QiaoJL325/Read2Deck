@@ -3847,7 +3847,7 @@ async function addReferencesToStudio(params: {
       paths: params.paths,
       addedFrom: params.addedFrom,
       extraPaths: openTabs.map((t) => t.path),
-      includeZoteroAnnotatedPapers: studioIncludeZotero.checked,
+      includeZoteroAnnotatedPapers: false,
     });
 
     studioPapers = res.papers || studioPapers;
@@ -3900,7 +3900,7 @@ async function removeStudioReferencePaper(paper: StudioPaperSummary): Promise<vo
       docId: paper.docId,
       zoteroItemKey: paper.zoteroItemKey || null,
       extraPaths: openTabs.map((t) => t.path),
-      includeZoteroAnnotatedPapers: studioIncludeZotero.checked,
+      includeZoteroAnnotatedPapers: false,
     });
     studioPapers = res.papers || [];
     if (typeof res.highlightedPaperCount === 'number') {
@@ -4329,7 +4329,7 @@ async function resetStudioSessionAction(): Promise<void> {
       highlightedPaperCount?: number;
     }>('reader_studio_reset', {
       extraPaths: openTabs.map((t) => t.path),
-      includeZoteroAnnotatedPapers: studioIncludeZotero.checked,
+      includeZoteroAnnotatedPapers: false,
     });
     clearStudioTransientUi();
     studioPapers = res.papers || [];
@@ -4357,7 +4357,7 @@ async function refreshStudioData(resetSelection = false, forceRefresh = false): 
       llmModel: string;
     }>('reader_studio_list_papers', {
       extraPaths: openTabs.map((t) => t.path),
-      includeZoteroAnnotatedPapers: studioIncludeZotero.checked,
+      includeZoteroAnnotatedPapers: false,
       forceRefresh,
     });
 
