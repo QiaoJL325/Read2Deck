@@ -77,8 +77,32 @@ interface OutlineEntry {
 // ---------------------------------------------------------------------------
 // MCP App SDK setup (handlers registered BEFORE connect!)
 // ---------------------------------------------------------------------------
-const app = new App({ name: '文献划词翻译', version: '1.3.0' }, {}, { autoResize: false });
+const app = new App({ name: '文献划词翻译', version: '1.4.0' }, {}, { autoResize: false });
 const pdfAssetCache = new Map<string, Uint8Array>();
+
+const HIGHLIGHT_SWATCH_HEX: Record<HighlightColor, string> = {
+  yellow: '#facc15',
+  blue: '#38bdf8',
+  green: '#4ade80',
+  pink: '#fb7185',
+  purple: '#a78bfa',
+};
+
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
 
 function base64ToUint8Array(b64: string): Uint8Array {
   const bin = atob(b64);
@@ -97,7 +121,8 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
 }
 
 async function callToolJson<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-  const res = await app.callServerTool({ name, arguments: args });
+  const cleanArgs = stripUndefinedDeep(args);
+  const res = await app.callServerTool({ name, arguments: cleanArgs });
   if (res.isError) {
     const errText =
       res.content
@@ -185,6 +210,7 @@ const ribbonZoteroTag = $<HTMLButtonElement>('ribbon-zotero-tag');
 const ribbonTitle = $<HTMLSpanElement>('ribbon-title');
 const ribbonMeta = $<HTMLSpanElement>('ribbon-meta');
 const btnRibbonStaged = $<HTMLButtonElement>('btn-ribbon-staged');
+const btnRibbonStudio = $<HTMLButtonElement>('btn-ribbon-studio');
 const btnRibbonZoteroOpen = $<HTMLButtonElement>('btn-ribbon-zotero-open');
 const btnRibbonSync = $<HTMLButtonElement>('btn-ribbon-sync');
 const btnRibbonSearch = $<HTMLButtonElement>('btn-ribbon-search');
@@ -257,6 +283,8 @@ const pdfOutlineList = $<HTMLDivElement>('pdf-outline-list');
 
 const selectionBar = $<HTMLDivElement>('selection-bar');
 const selBtnTranslate = $<HTMLButtonElement>('sel-btn-translate');
+const selBtnHighlight = $<HTMLButtonElement>('sel-btn-highlight');
+const selHlSwatch = $<HTMLSpanElement>('sel-hl-swatch');
 const selBtnAskAi = $<HTMLButtonElement>('sel-btn-ask-ai');
 const selBtnQuote = $<HTMLButtonElement>('sel-btn-quote');
 const selBtnCopy = $<HTMLButtonElement>('sel-btn-copy');
@@ -298,12 +326,14 @@ const popLoading = $<HTMLDivElement>('pop-loading');
 const popError = $<HTMLDivElement>('pop-error');
 const popResultWrap = $<HTMLDivElement>('pop-result-wrap');
 const popTranslation = $<HTMLDivElement>('pop-translation');
+const popBtnQuickTrans = $<HTMLButtonElement>('pop-btn-quick-trans');
 const popMetaLine = $<HTMLDivElement>('pop-meta-line');
 const popNoteRow = $<HTMLDivElement>('pop-note-row');
 const popNoteInput = $<HTMLInputElement>('pop-note-input');
 const popBtnNote = $<HTMLButtonElement>('pop-btn-note');
 const popBtnCopy = $<HTMLButtonElement>('pop-btn-copy');
 const popBtnHighlight = $<HTMLButtonElement>('pop-btn-highlight');
+const popBtnDelHl = $<HTMLButtonElement>('pop-btn-del-hl');
 const popBtnZotero = $<HTMLButtonElement>('pop-btn-zotero');
 const popBtnAi = $<HTMLButtonElement>('pop-btn-ai');
 const popBtnContext = $<HTMLButtonElement>('pop-btn-context');
@@ -329,6 +359,7 @@ const setLlmPrompt = $<HTMLTextAreaElement>('set-llm-prompt');
 const setDeeplKey = $<HTMLInputElement>('set-deepl-key');
 const setDeeplKeyStatus = $<HTMLElement>('set-deepl-key-status');
 const btnClearDeeplKey = $<HTMLButtonElement>('btn-clear-deepl-key');
+const setZoteroSection = $<HTMLDivElement>('set-zotero-section');
 const setZoteroInfo = $<HTMLDivElement>('set-zotero-info');
 const setZoteroDir = $<HTMLInputElement>('set-zotero-dir');
 const setZoteroWriteMode = $<HTMLSelectElement>('set-zotero-write-mode');
@@ -374,6 +405,13 @@ const studioSlidesGrid = $<HTMLDivElement>('studio-slides-grid');
 const studioNotesPreview = $<HTMLPreElement>('studio-notes-preview');
 const studioBtnAskChatAi = $<HTMLButtonElement>('studio-btn-ask-chat-ai');
 const studioBtnGenerate = $<HTMLButtonElement>('studio-btn-generate');
+
+const zoteroGuideBackdrop = $<HTMLDivElement>('zotero-guide-backdrop');
+const zoteroGuideDesc = $<HTMLDivElement>('zotero-guide-desc');
+const zoteroGuideClose = $<HTMLButtonElement>('zotero-guide-close');
+const zoteroGuideCopyRich = $<HTMLButtonElement>('zotero-guide-copy-rich');
+const zoteroGuideOpenSettings = $<HTMLButtonElement>('zotero-guide-open-settings');
+const zoteroGuideRetry = $<HTMLButtonElement>('zotero-guide-retry');
 
 const toastEl = $<HTMLDivElement>('toast');
 
@@ -466,6 +504,9 @@ let activeSelection: ActiveSelectionState | null = null;
 let activeHighlightColor: HighlightColor = 'yellow';
 let popoverPinned = false;
 let popCleanEnabled = true;
+let highlightSaveInFlight = false;
+let zoteroSyncInFlight = false;
+let pendingZoteroSyncIds: string[] | undefined = undefined;
 
 interface StagedContextBlock {
   id: string;
@@ -533,6 +574,8 @@ function engineDisplayName(eng: string): string {
   if (eng === 'google') return 'Google 翻译';
   if (eng === 'deepl') return 'DeepL';
   if (eng === 'mymemory') return 'MyMemory';
+  if (eng === 'highlight') return '高亮标记';
+  if (eng === 'zotero') return 'Zotero 原生标注';
   if (eng.startsWith('llm')) return `大模型 (${eng.split(':')[1] || settings.llmModel || 'LLM'})`;
   return eng;
 }
@@ -640,7 +683,15 @@ function updateTopbarAndRibbon(): void {
   }
 
   renderTabs();
-  btnSyncAllZotero.disabled = !currentZoteroItem || highlights.length === 0;
+  const unsyncedCount = highlights.filter((h) => !h.syncedToZotero).length;
+  btnSyncAllZotero.classList.toggle('mini-btn-muted', !currentZoteroItem || highlights.length === 0);
+  btnSyncAllZotero.textContent =
+    currentZoteroItem && unsyncedCount > 0 ? `↑ 同步 Zotero (${unsyncedCount})` : '↑ 同步 Zotero';
+  btnSyncAllZotero.title = !currentZoteroItem
+    ? '当前 PDF 未关联到本地 Zotero 条目（点击查看说明）'
+    : highlights.length === 0
+      ? '请先划词高亮保存至少 1 条内容，再同步到 Zotero'
+      : '将当前文献的高亮与译文同步写入 Zotero 笔记';
 }
 
 function renderTabs(): void {
@@ -1271,6 +1322,90 @@ function createPageCard(pageNum: number, pdfWidth: number, pdfHeight: number): P
     textLayerEl.classList.add('selecting');
   });
 
+  // Hit-test highlights underneath .textLayer so users can BOTH select text AND hover/click highlights!
+  const findHitHighlightEl = (clientX: number, clientY: number): HTMLElement | null => {
+    const rects = highlightLayerEl.querySelectorAll<HTMLElement>('.hl-rect');
+    for (let i = rects.length - 1; i >= 0; i--) {
+      const r = rects[i].getBoundingClientRect();
+      if (clientX >= r.left - 2 && clientX <= r.right + 2 && clientY >= r.top - 2 && clientY <= r.bottom + 2) {
+        return rects[i];
+      }
+    }
+    return null;
+  };
+
+  let lastHoveredKey = '';
+  stageEl.addEventListener('mousemove', (e) => {
+    if (e.buttons !== 0) {
+      if (lastHoveredKey) {
+        highlightLayerEl.querySelectorAll('.hl-rect.hovered').forEach((el) => el.classList.remove('hovered'));
+        stageEl.classList.remove('hl-hovering');
+        lastHoveredKey = '';
+      }
+      return;
+    }
+    const hit = findHitHighlightEl(e.clientX, e.clientY);
+    const hitKey = hit ? (hit.dataset.hlId ? `hl:${hit.dataset.hlId}` : hit.dataset.zoteroAnnKey ? `za:${hit.dataset.zoteroAnnKey}` : '') : '';
+    if (hitKey === lastHoveredKey) return;
+    highlightLayerEl.querySelectorAll('.hl-rect.hovered').forEach((el) => el.classList.remove('hovered'));
+    lastHoveredKey = hitKey;
+    if (hit && hitKey) {
+      stageEl.classList.add('hl-hovering');
+      const attr = hit.dataset.hlId ? `[data-hl-id="${hit.dataset.hlId}"]` : `[data-zotero-ann-key="${hit.dataset.zoteroAnnKey}"]`;
+      highlightLayerEl.querySelectorAll(attr).forEach((el) => el.classList.add('hovered'));
+    } else {
+      stageEl.classList.remove('hl-hovering');
+    }
+  });
+
+  stageEl.addEventListener('mouseleave', () => {
+    if (lastHoveredKey) {
+      highlightLayerEl.querySelectorAll('.hl-rect.hovered').forEach((el) => el.classList.remove('hovered'));
+      stageEl.classList.remove('hl-hovering');
+      lastHoveredKey = '';
+    }
+  });
+
+  stageEl.addEventListener('click', (e) => {
+    const selText = window.getSelection()?.toString().trim() || '';
+    if (selText.length > 0) return;
+    const hit = findHitHighlightEl(e.clientX, e.clientY);
+    if (!hit) return;
+    e.stopPropagation();
+    if (hit.dataset.hlId) {
+      const found = highlights.find((h) => h.id === hit.dataset.hlId);
+      if (found) openHighlightInPopover(found, e.clientX, e.clientY);
+    } else if (hit.dataset.zoteroAnnKey && currentZoteroItem?.annotations?.length) {
+      const ann = currentZoteroItem.annotations.find((a) => a.key === hit.dataset.zoteroAnnKey);
+      if (ann) {
+        const normRects: NormalizedRect[] = ann.rects
+          .filter((rect) => Array.isArray(rect) && rect.length >= 4)
+          .map(([x1, y1, x2, y2]) => {
+            const nx = Math.max(0, Math.min(1, x1 / meta.pdfWidth));
+            const ny = Math.max(0, Math.min(1, (meta.pdfHeight - y2) / meta.pdfHeight));
+            const nw = Math.max(0.005, Math.min(1 - nx, (x2 - x1) / meta.pdfWidth));
+            const nh = Math.max(0.005, Math.min(1 - ny, (y2 - y1) / meta.pdfHeight));
+            return { x: nx, y: ny, w: nw, h: nh };
+          });
+        showSelectionPopover(
+          {
+            pageNum: meta.pageNum,
+            originalText: ann.text || ann.comment,
+            cleanedText: ann.text || ann.comment,
+            translatedText: ann.comment || '',
+            engine: 'zotero',
+            targetLang: settings.targetLang,
+            rects: normRects,
+            pdfRects: ann.rects,
+            anchorX: e.clientX,
+            anchorY: e.clientY + 10,
+          },
+          !ann.comment,
+        );
+      }
+    }
+  });
+
   return meta;
 }
 
@@ -1357,11 +1492,7 @@ function renderPageHighlights(meta: PageMeta): void {
       el.style.top = `${(r.y * 100).toFixed(3)}%`;
       el.style.width = `${(r.w * 100).toFixed(3)}%`;
       el.style.height = `${(r.h * 100).toFixed(3)}%`;
-      el.title = `${h.translatedText.slice(0, 120)}${h.comment ? `\n批注：${h.comment}` : ''}`;
-      el.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openHighlightInPopover(h, e.clientX, e.clientY);
-      });
+      el.title = `${(h.translatedText || h.cleanedText).slice(0, 120)}${h.comment ? `\n批注：${h.comment}` : ''}`;
       meta.highlightLayerEl.appendChild(el);
     }
   }
@@ -1382,27 +1513,13 @@ function renderPageHighlights(meta: PageMeta): void {
 
         const el = document.createElement('div');
         el.className = 'hl-rect hl-zotero';
+        el.dataset.zoteroAnnKey = ann.key;
         el.style.background = `${ann.color || '#ffd400'}55`;
         el.style.left = `${(nx * 100).toFixed(3)}%`;
         el.style.top = `${(ny * 100).toFixed(3)}%`;
         el.style.width = `${(nw * 100).toFixed(3)}%`;
         el.style.height = `${(nh * 100).toFixed(3)}%`;
         el.title = `[Zotero 标注] ${ann.comment || ann.text}`;
-        el.addEventListener('click', (e) => {
-          e.stopPropagation();
-          showSelectionPopover({
-            pageNum: meta.pageNum,
-            originalText: ann.text || ann.comment,
-            cleanedText: ann.text || ann.comment,
-            translatedText: ann.comment || '',
-            engine: 'zotero',
-            targetLang: settings.targetLang,
-            rects: [{ x: nx, y: ny, w: nw, h: nh }],
-            pdfRects: [rect],
-            anchorX: e.clientX,
-            anchorY: e.clientY,
-          }, !ann.comment);
-        });
         meta.highlightLayerEl.appendChild(el);
       }
     }
@@ -1638,6 +1755,7 @@ async function openPdf(req: { path?: string; zoteroKey?: string; page?: number }
     recentFiles = payload.recentFiles || recentFiles;
     contextPdfs = payload.contextPdfs || contextPdfs;
     if (Array.isArray(payload.localPdfs)) localPdfs = payload.localPdfs;
+    if (Array.isArray(payload.history)) sessionHistory = payload.history;
     settings = payload.settings || settings;
 
     upsertTab(
@@ -1791,14 +1909,26 @@ function captureCurrentPdfSelection(): ActiveSelectionState | null {
   if (!rawText || !rawText.trim()) return null;
 
   const range = sel.getRangeAt(0);
-  const commonEl =
-    range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
-      ? (range.commonAncestorContainer as HTMLElement)
-      : range.commonAncestorContainer.parentElement;
-  if (!commonEl) return null;
+  const toEl = (node: Node | null): HTMLElement | null =>
+    !node ? null : node.nodeType === Node.ELEMENT_NODE ? (node as HTMLElement) : node.parentElement;
 
-  const textLayer = commonEl.closest('.textLayer') as HTMLElement | null;
-  const stageEl = commonEl.closest('.page-stage') as HTMLElement | null;
+  const candidateEls = [
+    toEl(range.commonAncestorContainer),
+    toEl(range.startContainer),
+    toEl(range.endContainer),
+  ].filter((x): x is HTMLElement => Boolean(x));
+
+  let textLayer: HTMLElement | null = null;
+  let stageEl: HTMLElement | null = null;
+  for (const el of candidateEls) {
+    const tl = el.closest('.textLayer') as HTMLElement | null;
+    const st = el.closest('.page-stage') as HTMLElement | null;
+    if (tl && st) {
+      textLayer = tl;
+      stageEl = st;
+      break;
+    }
+  }
   if (!textLayer || !stageEl) return null;
 
   const pageNum = Number(stageEl.dataset.pageNum || '1');
@@ -1808,29 +1938,58 @@ function captureCurrentPdfSelection(): ActiveSelectionState | null {
   const stageRect = stageEl.getBoundingClientRect();
   if (stageRect.width < 10 || stageRect.height < 10) return null;
 
-  const clientRects = Array.from(range.getClientRects()).filter(
-    (r) => r.width > 1.5 && r.height > 2,
+  const rawClientRects = Array.from(range.getClientRects()).filter(
+    (r) =>
+      r.width > 1.5 &&
+      r.height > 2 &&
+      r.right > stageRect.left &&
+      r.left < stageRect.right &&
+      r.bottom > stageRect.top &&
+      r.top < stageRect.bottom,
   );
+  // Skip giant container bounding boxes when line-level rects exist
+  const lineRects = rawClientRects.filter((r) => r.height <= stageRect.height * 0.25);
+  const effectiveRects = lineRects.length > 0 ? lineRects : rawClientRects;
+
   const normRects: NormalizedRect[] = [];
-  for (const r of clientRects) {
-    const x = Math.max(0, Math.min(1, (r.left - stageRect.left) / stageRect.width));
-    const y = Math.max(0, Math.min(1, (r.top - stageRect.top) / stageRect.height));
-    const w = Math.max(0.002, Math.min(1 - x, r.width / stageRect.width));
-    const h = Math.max(0.004, Math.min(1 - y, r.height / stageRect.height));
-    normRects.push({ x, y, w, h });
+  for (const r of effectiveRects) {
+    const left = Math.max(stageRect.left, r.left);
+    const right = Math.min(stageRect.right, r.right);
+    const top = Math.max(stageRect.top, r.top);
+    const bottom = Math.min(stageRect.bottom, r.bottom);
+    const x = Math.max(0, Math.min(1, (left - stageRect.left) / stageRect.width));
+    const y = Math.max(0, Math.min(1, (top - stageRect.top) / stageRect.height));
+    const w = Math.max(0.002, Math.min(1 - x, (right - left) / stageRect.width));
+    const h = Math.max(0.004, Math.min(1 - y, (bottom - top) / stageRect.height));
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(w) && Number.isFinite(h)) {
+      normRects.push({ x, y, w, h });
+    }
   }
+
+  const bbox = range.getBoundingClientRect();
+  if (normRects.length === 0 && bbox.width > 1 && bbox.height > 1) {
+    const x = Math.max(0, Math.min(0.98, (bbox.left - stageRect.left) / stageRect.width));
+    const y = Math.max(0, Math.min(0.98, (bbox.top - stageRect.top) / stageRect.height));
+    const w = Math.max(0.01, Math.min(1 - x, bbox.width / stageRect.width));
+    const h = Math.max(0.01, Math.min(1 - y, bbox.height / stageRect.height));
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(w) && Number.isFinite(h)) {
+      normRects.push({ x, y, w, h });
+    }
+  }
+
   const mergedRects = mergeLineRects(normRects);
 
   // Convert normalized top-left rects to PDF user-space bottom-left [x1, y1, x2, y2] for Zotero annotations
-  const pdfRects: Array<[number, number, number, number]> = mergedRects.map((r) => {
-    const x1 = Number((r.x * pageMeta.pdfWidth).toFixed(2));
-    const x2 = Number(((r.x + r.w) * pageMeta.pdfWidth).toFixed(2));
-    const y2 = Number(((1 - r.y) * pageMeta.pdfHeight).toFixed(2));
-    const y1 = Number(((1 - (r.y + r.h)) * pageMeta.pdfHeight).toFixed(2));
-    return [x1, y1, x2, y2];
-  });
+  const pdfRects: Array<[number, number, number, number]> = mergedRects
+    .map((r): [number, number, number, number] => {
+      const x1 = Number((r.x * pageMeta.pdfWidth).toFixed(2));
+      const x2 = Number(((r.x + r.w) * pageMeta.pdfWidth).toFixed(2));
+      const y2 = Number(((1 - r.y) * pageMeta.pdfHeight).toFixed(2));
+      const y1 = Number(((1 - (r.y + r.h)) * pageMeta.pdfHeight).toFixed(2));
+      return [x1, y1, x2, y2];
+    })
+    .filter((quad) => quad.every((n) => Number.isFinite(n)));
 
-  const bbox = range.getBoundingClientRect();
   return {
     pageNum,
     originalText: rawText,
@@ -1852,8 +2011,9 @@ function hideSelectionBar(): void {
 function showSelectionBar(sel: ActiveSelectionState): void {
   closeAskAiPopover();
   selBtnQuote.classList.toggle('hidden', !canUpdateContext);
+  selHlSwatch.style.background = HIGHLIGHT_SWATCH_HEX[activeHighlightColor] || '#facc15';
   selectionBar.classList.remove('hidden');
-  const barW = selectionBar.offsetWidth || 268;
+  const barW = selectionBar.offsetWidth || 320;
   const left = Math.max(8, Math.min(window.innerWidth - barW - 8, sel.anchorX - barW / 2));
   let top = sel.anchorY + 2;
   if (top + 42 > window.innerHeight - 10) {
@@ -2058,22 +2218,40 @@ function showSelectionPopover(state: ActiveSelectionState, runTranslate: boolean
   popNoteInput.value = '';
   popNoteRow.classList.add('hidden');
 
+  const existingHl = state.editingHighlightId
+    ? highlights.find((h) => h.id === state.editingHighlightId)
+    : undefined;
+
   popBtnZotero.classList.toggle('hidden', !currentZoteroItem);
+  popBtnZotero.disabled = false;
+  popBtnZotero.classList.toggle('synced', Boolean(existingHl?.syncedToZotero));
+  popBtnZotero.textContent = existingHl?.syncedToZotero ? '✓ 重存 Zotero' : '存 Zotero';
+
   popBtnAi.classList.remove('hidden');
   popBtnContext.classList.toggle('hidden', !canUpdateContext);
+  popBtnHighlight.disabled = false;
   popBtnHighlight.textContent = state.editingHighlightId ? '更新高亮' : '高亮保存';
+  popBtnDelHl.classList.toggle('hidden', !state.editingHighlightId);
 
   translatePopover.classList.remove('hidden');
   positionTranslatePopover(state.anchorX, state.anchorY);
 
   if (runTranslate) {
+    popBtnQuickTrans.classList.add('hidden');
     void executePopoverTranslate(false);
   } else {
     popLoading.classList.add('hidden');
     popError.classList.add('hidden');
     popResultWrap.classList.remove('hidden');
-    popTranslation.textContent = state.translatedText;
-    popMetaLine.textContent = state.editingHighlightId ? '已保存的划词高亮译文（可直接修改并更新）' : engineDisplayName(state.engine);
+    const hasTrans = Boolean(state.translatedText?.trim());
+    popTranslation.textContent = hasTrans ? state.translatedText : '';
+    popBtnQuickTrans.classList.toggle('hidden', hasTrans);
+    popMetaLine.textContent = state.editingHighlightId
+      ? hasTrans
+        ? '已保存的划词高亮译文（可直接修改文字或点击左下色点换色）'
+        : '纯高亮标记（点击上方「立即翻译」可补充译文，或点击左下色点换色）'
+      : engineDisplayName(state.engine);
+    window.requestAnimationFrame(() => reclampFloatingBox(translatePopover));
   }
 }
 
@@ -2113,13 +2291,20 @@ async function executePopoverTranslate(bypassCache: boolean): Promise<void> {
   popResultWrap.classList.add('hidden');
 
   try {
-    const res = await callToolJson<TranslateResult>('reader_translate', {
+    const res = await callToolJson<TranslateResult & { history?: TranslationHistoryItem[] }>('reader_translate', {
       text: activeSelection.originalText,
       engine,
       targetLang,
       cleanPdf: popCleanEnabled,
       bypassCache,
       paperTitle: currentZoteroItem?.title || currentDoc?.fileName,
+      docId: currentDoc?.docId,
+      sourcePath: currentDoc?.sourcePath,
+      fileName: currentZoteroItem?.title || currentDoc?.fileName,
+      pageNum: activeSelection.pageNum,
+      rects: activeSelection.rects,
+      pdfRects: activeSelection.pdfRects,
+      recordHistory: true,
     });
     if (seq !== translateSeq || !activeSelection) return;
 
@@ -2135,6 +2320,7 @@ async function executePopoverTranslate(bypassCache: boolean): Promise<void> {
 
     popLoading.classList.add('hidden');
     popResultWrap.classList.remove('hidden');
+    popBtnQuickTrans.classList.add('hidden');
     popTranslation.textContent = res.translatedText;
 
     const speedPart = res.cached ? '缓存秒出' : `${res.durationMs}ms`;
@@ -2142,19 +2328,27 @@ async function executePopoverTranslate(bypassCache: boolean): Promise<void> {
     popMetaLine.textContent = `${engineDisplayName(res.engineUsed)} · ${speedPart}${fbPart}`;
     window.requestAnimationFrame(() => reclampFloatingBox(translatePopover));
 
-    // Push into transient session history
-    sessionHistory.unshift({
-      id: genId(),
-      pageNum: activeSelection.pageNum,
-      originalText: res.originalText,
-      cleanedText: res.cleanedText,
-      translatedText: res.translatedText,
-      engine: res.engineUsed,
-      targetLang: res.targetLang,
-      cached: res.cached,
-      timestamp: Date.now(),
-    });
-    if (sessionHistory.length > 30) sessionHistory.length = 30;
+    if (Array.isArray(res.history)) {
+      sessionHistory = res.history;
+    } else {
+      sessionHistory.unshift({
+        id: genId(),
+        docId: currentDoc?.docId,
+        sourcePath: currentDoc?.sourcePath,
+        fileName: currentZoteroItem?.title || currentDoc?.fileName,
+        pageNum: activeSelection.pageNum,
+        originalText: res.originalText,
+        cleanedText: res.cleanedText,
+        translatedText: res.translatedText,
+        engine: res.engineUsed,
+        targetLang: res.targetLang,
+        rects: activeSelection.rects,
+        pdfRects: activeSelection.pdfRects,
+        cached: res.cached,
+        timestamp: Date.now(),
+      });
+      if (sessionHistory.length > 80) sessionHistory.length = 80;
+    }
     renderHighlightsTab();
   } catch (err) {
     if (seq !== translateSeq) return;
@@ -2168,49 +2362,56 @@ function syncColorDots(): void {
   translatePopover.querySelectorAll<HTMLButtonElement>('.color-dot').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.color === activeHighlightColor);
   });
+  selHlSwatch.style.background = HIGHLIGHT_SWATCH_HEX[activeHighlightColor] || '#facc15';
 }
 
-async function saveCurrentPopoverAsHighlight(): Promise<PdfHighlightNote | null> {
-  if (!activeSelection || !currentDoc) return null;
-  const translatedText = popTranslation.textContent?.trim() || activeSelection.translatedText;
-  if (!translatedText) {
-    showToast('译文尚未生成，请稍候再保存');
-    return null;
-  }
-  const existing = activeSelection.editingHighlightId
-    ? highlights.find((h) => h.id === activeSelection!.editingHighlightId)
+function buildNoteFromSelection(
+  sel: ActiveSelectionState,
+  overrides?: { translatedText?: string; comment?: string; color?: HighlightColor },
+): PdfHighlightNote {
+  const existing = sel.editingHighlightId
+    ? highlights.find((h) => h.id === sel.editingHighlightId)
     : undefined;
+  const translatedText = (overrides?.translatedText ?? sel.translatedText ?? '').trim();
+  const commentStr = (overrides?.comment ?? '').trim();
 
   const note: PdfHighlightNote = {
     id: existing?.id || genId(),
-    pageNum: activeSelection.pageNum,
-    originalText: activeSelection.originalText,
-    cleanedText: activeSelection.cleanedText,
+    pageNum: sel.pageNum,
+    originalText: sel.originalText,
+    cleanedText: sel.cleanedText || quickCleanPdfText(sel.originalText),
     translatedText,
-    engine: activeSelection.engine,
-    targetLang: activeSelection.targetLang,
-    color: activeHighlightColor,
-    comment: popNoteInput.value.trim() || undefined,
-    rects: activeSelection.rects,
-    pdfRects: activeSelection.pdfRects,
+    engine: translatedText ? sel.engine || settings.engine : 'highlight',
+    targetLang: sel.targetLang || settings.targetLang,
+    color: overrides?.color || activeHighlightColor,
+    rects: sel.rects || [],
     createdAt: existing?.createdAt || Date.now(),
     updatedAt: Date.now(),
-    syncedToZotero: existing?.syncedToZotero,
-    zoteroNoteKey: existing?.zoteroNoteKey,
-    zoteroAnnotationKey: existing?.zoteroAnnotationKey,
   };
+  if (commentStr) note.comment = commentStr;
+  if (sel.pdfRects && sel.pdfRects.length > 0) note.pdfRects = sel.pdfRects;
+  if (existing?.syncedToZotero) note.syncedToZotero = existing.syncedToZotero;
+  if (existing?.zoteroNoteKey) note.zoteroNoteKey = existing.zoteroNoteKey;
+  if (existing?.zoteroAnnotationKey) note.zoteroAnnotationKey = existing.zoteroAnnotationKey;
+  return note;
+}
 
-  const res = await callToolJson<{ highlights: PdfHighlightNote[] }>('reader_save_highlight', {
+async function persistHighlightNote(note: PdfHighlightNote): Promise<PdfHighlightNote> {
+  if (!currentDoc) {
+    throw new Error('请先打开一篇 PDF 文献');
+  }
+  const payload: Record<string, unknown> = {
     docId: currentDoc.docId,
     sourcePath: currentDoc.sourcePath,
-    zoteroItemKey: currentZoteroItem?.key,
-    zoteroAttachmentKey: currentZoteroItem?.pdfAttachment?.key,
     highlight: note,
-  });
+  };
+  if (currentZoteroItem?.key) payload.zoteroItemKey = currentZoteroItem.key;
+  if (currentZoteroItem?.pdfAttachment?.key) {
+    payload.zoteroAttachmentKey = currentZoteroItem.pdfAttachment.key;
+  }
 
-  highlights = res.highlights;
-  activeSelection.editingHighlightId = note.id;
-  popBtnHighlight.textContent = '已保存 ✓';
+  const res = await callToolJson<{ highlights: PdfHighlightNote[] }>('reader_save_highlight', payload);
+  highlights = res.highlights || [];
   highlightedPaperCount = Math.max(highlightedPaperCount, 1);
   renderAllPageHighlights();
   renderHighlightsTab();
@@ -2218,18 +2419,249 @@ async function saveCurrentPopoverAsHighlight(): Promise<PdfHighlightNote | null>
   return note;
 }
 
-async function syncHighlightsToZotero(highlightIds?: string[]): Promise<void> {
-  if (!currentDoc || !currentZoteroItem) {
-    showToast('当前 PDF 尚未关联 Zotero 条目，请从 Zotero 文献库打开或先导入到 Zotero');
+async function saveCurrentPopoverAsHighlight(): Promise<PdfHighlightNote | null> {
+  if (!activeSelection || !currentDoc) {
+    showToast('当前没有选中的文献段落');
+    return null;
+  }
+  if (highlightSaveInFlight) return null;
+
+  const translatedText = (popTranslation.textContent?.trim() || activeSelection.translatedText || '').trim();
+  const note = buildNoteFromSelection(activeSelection, {
+    translatedText,
+    comment: popNoteInput.value.trim(),
+    color: activeHighlightColor,
+  });
+
+  highlightSaveInFlight = true;
+  const prevLabel = popBtnHighlight.textContent;
+  popBtnHighlight.disabled = true;
+  popBtnHighlight.textContent = '保存中…';
+  popError.classList.add('hidden');
+
+  try {
+    await persistHighlightNote(note);
+    activeSelection.editingHighlightId = note.id;
+    activeSelection.translatedText = note.translatedText;
+    activeSelection.engine = note.engine;
+    popBtnHighlight.textContent = '已高亮 ✓';
+    popBtnDelHl.classList.remove('hidden');
+    // Clear browser blue text selection so the freshly painted PDF highlight is immediately visible!
+    try {
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      // ignore
+    }
+    return note;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    popBtnHighlight.textContent = prevLabel || '高亮保存';
+    popError.textContent = `高亮保存失败：${msg}`;
+    popError.classList.remove('hidden');
+    showToast(`高亮保存失败：${msg}`, 4500);
+    return null;
+  } finally {
+    highlightSaveInFlight = false;
+    popBtnHighlight.disabled = false;
+  }
+}
+
+async function quickHighlightSelection(sel?: ActiveSelectionState): Promise<void> {
+  const target = sel || activeSelection;
+  if (!target || !currentDoc) {
+    showToast('请先在 PDF 页面上拖选需要高亮的文字');
     return;
+  }
+  hideSelectionBar();
+  const note = buildNoteFromSelection(target, {
+    translatedText: target.translatedText || '',
+    color: activeHighlightColor,
+  });
+  try {
+    await persistHighlightNote(note);
+    target.editingHighlightId = note.id;
+    try {
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      // ignore
+    }
+    showToast('已高亮标记（点击高亮处可随时翻译、换色或批注）');
+  } catch (err) {
+    showToast(`高亮标记失败：${err instanceof Error ? err.message : String(err)}`, 4500);
+  }
+}
+
+async function deleteHighlightById(highlightId: string): Promise<void> {
+  if (!currentDoc) return;
+  try {
+    const res = await callToolJson<{ highlights: PdfHighlightNote[] }>('reader_delete_highlight', {
+      docId: currentDoc.docId,
+      highlightId,
+    });
+    highlights = res.highlights || [];
+    if (activeSelection?.editingHighlightId === highlightId) {
+      closeTranslatePopover(true);
+    }
+    renderAllPageHighlights();
+    renderHighlightsTab();
+    updateTopbarAndRibbon();
+    showToast('已删除该条高亮');
+  } catch (err) {
+    showToast(`删除高亮失败：${err instanceof Error ? err.message : String(err)}`, 4200);
+  }
+}
+
+async function deleteHistoryEntry(id: string): Promise<void> {
+  try {
+    const res = await callToolJson<{ history: TranslationHistoryItem[] }>('reader_delete_history', { id });
+    sessionHistory = res.history || sessionHistory.filter((it) => it.id !== id);
+    renderHighlightsTab();
+    showToast('已删除该条划词历史');
+  } catch (err) {
+    sessionHistory = sessionHistory.filter((it) => it.id !== id);
+    renderHighlightsTab();
+    showToast(`删除历史提示：${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+async function clearAllHistory(): Promise<void> {
+  if (sessionHistory.length === 0) return;
+  try {
+    const res = await callToolJson<{ history: TranslationHistoryItem[] }>('reader_delete_history', {
+      clearAll: true,
+    });
+    sessionHistory = res.history || [];
+    renderHighlightsTab();
+    showToast('已清空全部划词历史');
+  } catch (err) {
+    sessionHistory = [];
+    renderHighlightsTab();
+    showToast(`清空历史提示：${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+async function promoteHistoryToHighlight(item: TranslationHistoryItem): Promise<void> {
+  if (!currentDoc) {
+    showToast('请先打开对应 PDF 文献再转为高亮');
+    return;
+  }
+  if (item.docId && item.docId !== currentDoc.docId) {
+    showToast('该条历史属于另一篇文献，请先切换回对应文献');
+    return;
+  }
+  const note: PdfHighlightNote = {
+    id: genId(),
+    pageNum: item.pageNum,
+    originalText: item.originalText,
+    cleanedText: item.cleanedText,
+    translatedText: item.translatedText,
+    engine: item.engine,
+    targetLang: item.targetLang,
+    color: activeHighlightColor,
+    rects: item.rects || [],
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  if (item.pdfRects && item.pdfRects.length > 0) note.pdfRects = item.pdfRects;
+  try {
+    await persistHighlightNote(note);
+    scrollToPage(item.pageNum, note.id);
+    showToast('已将该条历史保存为高亮笔记');
+  } catch (err) {
+    showToast(`保存高亮失败：${err instanceof Error ? err.message : String(err)}`, 4200);
+  }
+}
+
+async function copyHighlightsRichForZotero(targetIds?: string[]): Promise<void> {
+  const pool =
+    targetIds && targetIds.length > 0
+      ? highlights.filter((h) => targetIds.includes(h.id))
+      : highlights;
+  if (pool.length === 0) {
+    showToast('当前没有可复制的高亮笔记');
+    return;
+  }
+  const title = currentZoteroItem?.title || currentDoc?.fileName || '文献翻译笔记';
+  const sorted = [...pool].sort((a, b) => a.pageNum - b.pageNum || a.createdAt - b.createdAt);
+
+  const md = [
+    `## [文献划词翻译笔记] ${title}`,
+    '',
+    ...sorted.map(
+      (h) =>
+        `### P.${h.pageNum}\n> ${h.cleanedText}${h.translatedText ? `\n\n**译文：** ${h.translatedText}` : ''}${h.comment ? `\n\n**批注：** ${h.comment}` : ''}\n`,
+    ),
+  ].join('\n');
+
+  const htmlBlocks = sorted.map((h) => {
+    const colorHex = HIGHLIGHT_SWATCH_HEX[h.color] || '#facc15';
+    const orig = escapeHtml(h.cleanedText || h.originalText).replace(/\n/g, '<br>');
+    const trans = h.translatedText?.trim()
+      ? `<p><strong>译文：</strong>${escapeHtml(h.translatedText).replace(/\n/g, '<br>')}</p>`
+      : '';
+    const comment = h.comment?.trim()
+      ? `<p><strong>批注：</strong>${escapeHtml(h.comment).replace(/\n/g, '<br>')}</p>`
+      : '';
+    return (
+      `<p><span style="background-color:${colorHex};padding:1px 5px;border-radius:3px;"><strong>P.${h.pageNum}</strong></span></p>` +
+      `<blockquote><p>${orig}</p></blockquote>${trans}${comment}<hr/>`
+    );
+  });
+  const html = `<div><h2>[文献划词翻译笔记] ${escapeHtml(title)}</h2>${htmlBlocks.join('')}</div>`;
+
+  try {
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+      const item = new ClipboardItem({
+        'text/html': new Blob([html], { type: 'text/html' }),
+        'text/plain': new Blob([md], { type: 'text/plain' }),
+      });
+      await navigator.clipboard.write([item]);
+      showToast('已复制 Zotero 富文本笔记，直接 Ctrl+V 粘贴到 Zotero 笔记即可！', 3400);
+      return;
+    }
+  } catch {
+    // Fallback to plain Markdown copy
+  }
+  await copyText(md, '已复制双语笔记（可直接粘贴至 Zotero 或 Markdown）');
+}
+
+function openZoteroSyncGuide(message: string): void {
+  zoteroGuideDesc.textContent = message;
+  zoteroGuideBackdrop.classList.remove('hidden');
+}
+
+async function syncHighlightsToZotero(highlightIds?: string[]): Promise<boolean> {
+  if (!currentDoc || !currentZoteroItem) {
+    showToast('当前 PDF 尚未关联本地 Zotero 条目：请从 Zotero 文献库打开，或点击「复制笔记」手动粘贴到 Zotero', 4500);
+    return false;
   }
   if (highlights.length === 0) {
-    showToast('当前文献还没有保存的高亮译文');
-    return;
+    showToast('当前文献还没有保存的高亮笔记，请先划词点击「高亮保存」', 3600);
+    return false;
   }
+  if (zoteroSyncInFlight) return false;
 
-  showToast('正在同步翻译笔记到 Zotero…', 4000);
+  pendingZoteroSyncIds = highlightIds;
+  zoteroSyncInFlight = true;
+  const prevPopZText = popBtnZotero.textContent;
+  popBtnZotero.disabled = true;
+  popBtnZotero.textContent = '同步中…';
+  btnRibbonSync.disabled = true;
+  showToast('正在同步笔记到 Zotero…', 3000);
+
   try {
+    const reqArgs: Record<string, unknown> = {
+      docId: currentDoc.docId,
+      itemKey: currentZoteroItem.key,
+      mode: 'append',
+    };
+    if (currentZoteroItem.pdfAttachment?.key) {
+      reqArgs.attachmentKey = currentZoteroItem.pdfAttachment.key;
+    }
+    if (highlightIds && highlightIds.length > 0) {
+      reqArgs.highlightIds = highlightIds;
+    }
+
     const res = await callToolJson<{
       ok: boolean;
       message: string;
@@ -2237,13 +2669,7 @@ async function syncHighlightsToZotero(highlightIds?: string[]): Promise<void> {
       zoteroItem: ZoteroItemDetail | null;
       zoteroStatus: ZoteroStatus;
       needsCloseOrWebApi?: boolean;
-    }>('reader_zotero_sync_note', {
-      docId: currentDoc.docId,
-      itemKey: currentZoteroItem.key,
-      attachmentKey: currentZoteroItem.pdfAttachment?.key,
-      highlightIds,
-      mode: 'append',
-    });
+    }>('reader_zotero_sync_note', reqArgs);
 
     highlights = res.highlights || highlights;
     if (res.zoteroItem) currentZoteroItem = res.zoteroItem;
@@ -2254,9 +2680,34 @@ async function syncHighlightsToZotero(highlightIds?: string[]): Promise<void> {
     renderZoteroDetailTab();
     updateTopbarAndRibbon();
 
-    showToast(res.message, res.ok ? 3600 : 6500);
+    if (res.ok) {
+      zoteroGuideBackdrop.classList.add('hidden');
+      popBtnZotero.classList.add('synced');
+      popBtnZotero.textContent = '✓ 已存 Zotero';
+      showToast(res.message, 4200);
+      return true;
+    }
+
+    popBtnZotero.textContent = prevPopZText || '存 Zotero';
+    if (res.needsCloseOrWebApi) {
+      openZoteroSyncGuide(res.message);
+    } else {
+      popError.textContent = res.message;
+      popError.classList.remove('hidden');
+      showToast(res.message, 5500);
+    }
+    return false;
   } catch (err) {
-    showToast(`同步 Zotero 失败：${err instanceof Error ? err.message : String(err)}`, 5000);
+    const msg = err instanceof Error ? err.message : String(err);
+    popBtnZotero.textContent = prevPopZText || '存 Zotero';
+    popError.textContent = `同步 Zotero 失败：${msg}`;
+    popError.classList.remove('hidden');
+    showToast(`同步 Zotero 失败：${msg}`, 5000);
+    return false;
+  } finally {
+    zoteroSyncInFlight = false;
+    popBtnZotero.disabled = false;
+    btnRibbonSync.disabled = false;
   }
 }
 
@@ -2385,7 +2836,7 @@ function renderHighlightsTab(): void {
           <span>${escapeHtml(engineDisplayName(h.engine))} ${h.syncedToZotero ? '<span class="synced-tag">✓ 已同步</span>' : ''}</span>
         </div>
         <div class="hl-card-orig">${escapeHtml(h.cleanedText || h.originalText)}</div>
-        <div class="hl-card-trans">${escapeHtml(h.translatedText)}</div>
+        ${h.translatedText ? `<div class="hl-card-trans">${escapeHtml(h.translatedText)}</div>` : '<div class="hl-card-trans" style="color:var(--text-tertiary);font-size:11.5px">（纯高亮标记 · 点击「编辑」可补充翻译或批注）</div>'}
         ${h.comment ? `<div class="hl-card-comment">批注：${escapeHtml(h.comment)}</div>` : ''}
         <div class="hl-card-actions">
           <button class="mini-btn act-jump">定位</button>
@@ -2405,7 +2856,14 @@ function renderHighlightsTab(): void {
         openHighlightInPopover(h, Math.min(rect.left, window.innerWidth - 240), Math.max(80, rect.top));
       });
       card.querySelector('.act-copy')?.addEventListener('click', () => {
-        void copyText(`> ${h.cleanedText}\n\n${h.translatedText}${h.comment ? `\n\n批注：${h.comment}` : ''}`, '已复制双语对照');
+        const copyOut = [
+          `> ${h.cleanedText}`,
+          h.translatedText || '',
+          h.comment ? `批注：${h.comment}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+        void copyText(copyOut, '已复制高亮笔记');
       });
       card.querySelector('.act-zotero')?.addEventListener('click', () => {
         void syncHighlightsToZotero([h.id]);
@@ -2426,17 +2884,8 @@ function renderHighlightsTab(): void {
           editingHighlightId: h.id,
         });
       });
-      card.querySelector('.act-del')?.addEventListener('click', async () => {
-        if (!currentDoc) return;
-        const res = await callToolJson<{ highlights: PdfHighlightNote[] }>('reader_delete_highlight', {
-          docId: currentDoc.docId,
-          highlightId: h.id,
-        });
-        highlights = res.highlights;
-        renderAllPageHighlights();
-        renderHighlightsTab();
-        updateTopbarAndRibbon();
-        showToast('已删除该条高亮');
+      card.querySelector('.act-del')?.addEventListener('click', () => {
+        void deleteHighlightById(h.id);
       });
 
       highlightsList.appendChild(card);
@@ -2446,33 +2895,54 @@ function renderHighlightsTab(): void {
   if (sessionHistory.length > 0 && hlFilterColor === 'all') {
     const filteredHist = filterQ
       ? sessionHistory.filter((it) =>
-          `${it.cleanedText}\n${it.translatedText}`.toLowerCase().includes(filterQ),
+          `${it.cleanedText}\n${it.translatedText}\n${it.fileName || ''}`.toLowerCase().includes(filterQ),
         )
       : sessionHistory;
     if (filteredHist.length > 0) {
-      const title = document.createElement('div');
-      title.className = 'section-mini-head';
-      title.style.marginTop = '8px';
-      title.innerHTML = `<span>本次划词历史（${filteredHist.length}）</span>`;
-      highlightsList.appendChild(title);
+      const headRow = document.createElement('div');
+      headRow.className = 'hist-head-row';
+      headRow.innerHTML = `
+        <span class="section-mini-head" style="margin:0">划词翻译历史（${filteredHist.length}）</span>
+        <button type="button" class="hist-clear-btn" title="清空全部划词历史">🗑 清空历史</button>
+      `;
+      headRow.querySelector('.hist-clear-btn')?.addEventListener('click', () => {
+        void clearAllHistory();
+      });
+      highlightsList.appendChild(headRow);
 
-      for (const item of filteredHist.slice(0, 12)) {
+      for (const item of filteredHist.slice(0, 30)) {
+        const isCurrentDocItem = !item.docId || !currentDoc || item.docId === currentDoc.docId;
         const card = document.createElement('div');
         card.className = 'hl-card';
         card.style.borderLeftColor = 'var(--border-secondary)';
         card.innerHTML = `
           <div class="hl-card-head">
-            <span class="hl-card-page">P.${item.pageNum}</span>
-            <span>${escapeHtml(engineDisplayName(item.engine))}</span>
+            <span class="hl-card-page" title="${isCurrentDocItem ? `跳转到第 ${item.pageNum} 页` : '打开对应文献并跳转'}">P.${item.pageNum}</span>
+            ${!isCurrentDocItem && item.fileName ? `<span class="hist-doc-tag" title="${escapeHtml(item.fileName)}">${escapeHtml(item.fileName)}</span>` : ''}
+            <span>${escapeHtml(engineDisplayName(item.engine))} · ${formatRelativeTime(item.timestamp)}</span>
           </div>
           <div class="hl-card-orig">${escapeHtml(item.cleanedText)}</div>
           <div class="hl-card-trans">${escapeHtml(item.translatedText)}</div>
           <div class="hl-card-actions">
+            <button class="mini-btn act-hist-jump">定位</button>
+            ${isCurrentDocItem && currentDoc ? '<button class="mini-btn act-hist-hl" title="保存为 PDF 高亮笔记">高亮保存</button>' : ''}
             <button class="mini-btn act-hist-copy">复制</button>
             <button class="mini-btn mini-btn-ai act-hist-ai">✨ 问 AI</button>
+            <button class="mini-btn mini-btn-danger act-hist-del" style="margin-left:auto" title="删除此条划词历史">删除</button>
           </div>
         `;
-        card.querySelector('.hl-card-page')?.addEventListener('click', () => scrollToPage(item.pageNum));
+        const jumpHistFn = () => {
+          if (isCurrentDocItem && currentDoc) {
+            scrollToPage(item.pageNum);
+          } else if (item.sourcePath) {
+            void openPdf({ path: item.sourcePath, page: item.pageNum });
+          }
+        };
+        card.querySelector('.hl-card-page')?.addEventListener('click', jumpHistFn);
+        card.querySelector('.act-hist-jump')?.addEventListener('click', jumpHistFn);
+        card.querySelector('.act-hist-hl')?.addEventListener('click', () => {
+          void promoteHistoryToHighlight(item);
+        });
         card.querySelector('.act-hist-copy')?.addEventListener('click', () => {
           void copyText(item.translatedText, '已复制译文');
         });
@@ -2485,11 +2955,14 @@ function renderHighlightsTab(): void {
             translatedText: item.translatedText,
             engine: item.engine,
             targetLang: item.targetLang,
-            rects: [],
-            pdfRects: [],
+            rects: item.rects || [],
+            pdfRects: item.pdfRects || [],
             anchorX: rect.left,
             anchorY: rect.top - 12,
           });
+        });
+        card.querySelector('.act-hist-del')?.addEventListener('click', () => {
+          void deleteHistoryEntry(item.id);
         });
         highlightsList.appendChild(card);
       }
@@ -3506,6 +3979,7 @@ function bindEvents(): void {
   ribbonTitle.addEventListener('click', () => {
     if (currentZoteroItem) openInspectorTab('zotero');
   });
+  btnRibbonStudio.addEventListener('click', () => openStudioModal());
   btnRibbonZoteroOpen.addEventListener('click', () => {
     if (!currentZoteroItem) return;
     void callToolJson('reader_zotero_open_desktop', {
@@ -3691,21 +4165,29 @@ function bindEvents(): void {
     showToast('已发送到对话 AI 审阅');
   });
   btnCopyRichNotes.addEventListener('click', () => {
-    if (highlights.length === 0) {
-      showToast('当前没有可复制的划词高亮笔记');
-      return;
-    }
-    const title = currentZoteroItem?.title || currentDoc?.fileName || '文献翻译笔记';
-    const sorted = [...highlights].sort((a, b) => a.pageNum - b.pageNum);
-    const md = [
-      `## [文献划词翻译笔记] ${title}`,
-      '',
-      ...sorted.map(
-        (h) =>
-          `### P.${h.pageNum}\n> ${h.cleanedText}\n\n**译文：** ${h.translatedText}${h.comment ? `\n\n**批注：** ${h.comment}` : ''}\n`,
-      ),
-    ].join('\n');
-    void copyText(md, '已复制全部双语笔记（可直接粘贴至 Zotero 或 Markdown）');
+    void copyHighlightsRichForZotero();
+  });
+
+  // Zotero Sync Guidance Modal events
+  zoteroGuideClose.addEventListener('click', () => zoteroGuideBackdrop.classList.add('hidden'));
+  zoteroGuideBackdrop.addEventListener('click', (e) => {
+    if (e.target === zoteroGuideBackdrop) zoteroGuideBackdrop.classList.add('hidden');
+  });
+  zoteroGuideCopyRich.addEventListener('click', async () => {
+    await copyHighlightsRichForZotero(pendingZoteroSyncIds);
+    zoteroGuideBackdrop.classList.add('hidden');
+  });
+  zoteroGuideOpenSettings.addEventListener('click', () => {
+    zoteroGuideBackdrop.classList.add('hidden');
+    openSettingsModal();
+    window.requestAnimationFrame(() => {
+      setZoteroSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setZoteroUid.focus();
+    });
+  });
+  zoteroGuideRetry.addEventListener('click', async () => {
+    zoteroGuideBackdrop.classList.add('hidden');
+    await syncHighlightsToZotero(pendingZoteroSyncIds);
   });
   btnExportMd.addEventListener('click', async () => {
     if (!currentDoc) return;
@@ -3761,6 +4243,7 @@ function bindEvents(): void {
       target?.closest('#selection-bar') ||
       target?.closest('#settings-backdrop') ||
       target?.closest('#studio-backdrop') ||
+      target?.closest('#zotero-guide-backdrop') ||
       target?.closest('#zotero-drawer') ||
       target?.closest('#inspector-drawer') ||
       target?.closest('#topbar')
@@ -3789,6 +4272,12 @@ function bindEvents(): void {
     e.stopPropagation();
     if (activeSelection) {
       showSelectionPopover(activeSelection, true);
+    }
+  });
+  selBtnHighlight.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (activeSelection) {
+      void quickHighlightSelection(activeSelection);
     }
   });
   selBtnAskAi.addEventListener('click', (e) => {
@@ -3864,6 +4353,7 @@ function bindEvents(): void {
       !translatePopover.classList.contains('hidden') &&
       !popoverPinned &&
       !target?.closest('#translate-popover') &&
+      !target?.closest('#zotero-guide-backdrop') &&
       !target?.closest('.hl-rect')
     ) {
       closeTranslatePopover(false);
@@ -3889,10 +4379,19 @@ function bindEvents(): void {
     if (orig) void copyText(orig, '已复制清洗后的原文');
   });
 
+  popBtnQuickTrans.addEventListener('click', () => {
+    void executePopoverTranslate(false);
+  });
+
   translatePopover.querySelectorAll<HTMLButtonElement>('.color-dot').forEach((btn) => {
     btn.addEventListener('click', () => {
       activeHighlightColor = btn.dataset.color as HighlightColor;
       syncColorDots();
+      if (activeSelection?.editingHighlightId) {
+        void saveCurrentPopoverAsHighlight().then((saved) => {
+          if (saved) showToast('已更新高亮颜色');
+        });
+      }
     });
   });
 
@@ -3902,13 +4401,21 @@ function bindEvents(): void {
   });
 
   popBtnCopy.addEventListener('click', () => {
-    const t = popTranslation.textContent?.trim() || activeSelection?.translatedText || '';
-    if (t) void copyText(t, '已复制译文');
+    const t = popTranslation.textContent?.trim() || activeSelection?.translatedText || activeSelection?.cleanedText || '';
+    if (t) void copyText(t, activeSelection?.translatedText ? '已复制译文' : '已复制原文');
   });
 
   popBtnHighlight.addEventListener('click', async () => {
     const saved = await saveCurrentPopoverAsHighlight();
-    if (saved) showToast('已高亮并保存译文');
+    if (saved) {
+      showToast(saved.translatedText ? '已高亮并保存译文' : '已高亮标记');
+    }
+  });
+
+  popBtnDelHl.addEventListener('click', () => {
+    if (activeSelection?.editingHighlightId) {
+      void deleteHighlightById(activeSelection.editingHighlightId);
+    }
   });
 
   popBtnZotero.addEventListener('click', async () => {
@@ -4092,6 +4599,10 @@ function bindEvents(): void {
     );
 
     if (e.key === 'Escape') {
+      if (!zoteroGuideBackdrop.classList.contains('hidden')) {
+        zoteroGuideBackdrop.classList.add('hidden');
+        return;
+      }
       if (!studioBackdrop.classList.contains('hidden')) {
         studioBackdrop.classList.add('hidden');
         return;
@@ -4165,6 +4676,11 @@ function bindEvents(): void {
       if (k === 't') {
         e.preventDefault();
         showSelectionPopover(activeSelection, true);
+        return;
+      }
+      if (k === 'h') {
+        e.preventDefault();
+        void quickHighlightSelection(activeSelection);
         return;
       }
       if (k === 'a') {
@@ -4305,6 +4821,7 @@ async function init(): Promise<void> {
       contextPdfs: ContextPdfEntry[];
       localPdfs?: LocalQuickPdfEntry[];
       highlightedPaperCount?: number;
+      history?: TranslationHistoryItem[];
       zoteroStatus: ZoteroStatus;
     }>('reader_get_context_docs');
     recentFiles = ctxData.recentFiles;
@@ -4313,9 +4830,13 @@ async function init(): Promise<void> {
     if (typeof ctxData.highlightedPaperCount === 'number') {
       highlightedPaperCount = ctxData.highlightedPaperCount;
     }
+    if (Array.isArray(ctxData.history)) {
+      sessionHistory = ctxData.history;
+    }
     zoteroStatus = ctxData.zoteroStatus;
 
     updateTopbarAndRibbon();
+    renderHighlightsTab();
     await refreshZoteroLibrary();
 
     if (pendingOpenRequest?.path && !currentDoc) {

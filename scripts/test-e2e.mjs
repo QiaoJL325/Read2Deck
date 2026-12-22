@@ -251,6 +251,12 @@ try {
   assert.ok(html.includes('id="hl-filter-input"'), 'Highlights filter input must be present');
   assert.ok(html.includes('id="sel-btn-copy"'), 'Selection clean-copy button must be present');
   assert.ok(html.includes('id="btn-studio"'), 'Meeting PPT Studio topbar button must be present');
+  assert.ok(html.includes('id="btn-ribbon-studio"'), 'Meeting PPT Studio ribbon shortcut must be present');
+  assert.ok(html.includes('studio-label-short'), 'Compact PPT label for narrow side pane must be present');
+  assert.ok(html.includes('id="sel-btn-highlight"'), 'Direct selection-bar highlight button must be present');
+  assert.ok(html.includes('id="pop-btn-del-hl"'), 'Popover highlight delete button must be present');
+  assert.ok(html.includes('id="pop-btn-quick-trans"'), 'Popover quick translate button for pure highlights must be present');
+  assert.ok(html.includes('id="zotero-guide-backdrop"'), 'Zotero sync actionable guidance modal must be present');
   assert.ok(html.includes('id="studio-backdrop"'), 'Meeting PPT Studio modal must be present');
   assert.ok(html.includes('id="studio-theme-grid"'), 'Meeting PPT theme selector must be present');
   assert.ok(html.includes('id="studio-btn-generate"'), 'Meeting PPT generate button must be present');
@@ -269,7 +275,13 @@ try {
   assert.ok(tools.tools.some((t) => t.name === 'reader_studio_list_papers'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_studio_generate'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_open_local_path'));
+  assert.ok(tools.tools.some((t) => t.name === 'reader_delete_history'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_close_pdf'));
+  const hlToolSchema = tools.tools.find((t) => t.name === 'reader_save_highlight')?.inputSchema;
+  assert.ok(
+    !Array.isArray(hlToolSchema?.properties?.highlight?.properties?.pdfRects?.items?.items),
+    'pdfRects schema must not emit Draft-07 tuple array items',
+  );
   console.log(`   OK: ${tools.tools.length} tools registered`);
 
   console.log('4. Pointing server to isolated mock Zotero 7 library & testing search...');
@@ -326,9 +338,9 @@ try {
   assert.ok(cmap.structuredContent.base64.length > 100);
   console.log('   OK: %PDF- chunk stream, Adobe-GB1 CMap, and Zotero fuzzy match verified');
 
-  console.log('6. Testing highlight persistence, translator_get_notes & Zotero SQLite write-back...');
+  console.log('6. Testing highlight persistence (incl. null optional fields & pure highlights), translator_get_notes & Zotero SQLite write-back...');
   const hlId = 'hl_e2e_01';
-  await client.callTool({
+  const hlSaveRes = await client.callTool({
     name: 'reader_save_highlight',
     arguments: {
       docId: doc.docId,
@@ -349,15 +361,48 @@ try {
         pdfRects: [[60, 600, 360, 624]],
         createdAt: Date.now(),
         updatedAt: Date.now(),
+        syncedToZotero: null,
+        zoteroNoteKey: null,
+        zoteroAnnotationKey: null,
       },
     },
   });
+  assert.ok(!hlSaveRes.isError, `reader_save_highlight must tolerate null optional fields: ${JSON.stringify(hlSaveRes)}`);
+
+  // Pure highlight (no translation text yet) + null comment must also save cleanly
+  const pureHlId = 'hl_e2e_pure_02';
+  const pureRes = await client.callTool({
+    name: 'reader_save_highlight',
+    arguments: {
+      docId: doc.docId,
+      sourcePath: doc.sourcePath,
+      zoteroItemKey: mock.itemKey,
+      zoteroAttachmentKey: mock.attachmentKey,
+      highlight: {
+        id: pureHlId,
+        pageNum: 1,
+        originalText: 'Direct highlight without translation.',
+        cleanedText: 'Direct highlight without translation.',
+        translatedText: '',
+        engine: 'highlight',
+        targetLang: 'zh-CN',
+        color: 'green',
+        comment: null,
+        rects: [{ x: 0.1, y: 0.3, w: 0.4, h: 0.025 }],
+        pdfRects: [[60, 520, 300, 540]],
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      },
+    },
+  });
+  assert.ok(!pureRes.isError, 'Pure highlight without translation must succeed');
+  assert.equal(pureRes.structuredContent.highlights.length, 2);
 
   const notesRes = await client.callTool({
     name: 'translator_get_notes',
     arguments: { zoteroKey: mock.itemKey },
   });
-  assert.equal(notesRes.structuredContent.highlights.length, 1);
+  assert.equal(notesRes.structuredContent.highlights.length, 2);
   assert.ok(notesRes.content[0].text.includes('核心效率数据'));
 
   const syncRes = await client.callTool({
@@ -366,7 +411,7 @@ try {
       docId: doc.docId,
       itemKey: mock.itemKey,
       attachmentKey: mock.attachmentKey,
-      highlightIds: [hlId],
+      highlightIds: [hlId, pureHlId],
       mode: 'append',
     },
   });
@@ -376,18 +421,30 @@ try {
   assert.ok(sr.noteKey && sr.noteKey.length === 8);
   assert.ok(sr.zoteroItem.notes.some((n) => n.key === sr.noteKey));
   assert.ok(sr.zoteroItem.annotations.some((a) => a.text.includes('20.8%')));
-  console.log(`   OK: Wrote Zotero child note (${sr.noteKey}) + native PDF highlight annotation`);
+  assert.ok(sr.zoteroItem.annotations.some((a) => a.text.includes('Direct highlight')));
+  console.log(`   OK: Wrote Zotero child note (${sr.noteKey}) + 2 native PDF highlight annotations (translated + pure)`);
 
-  console.log('7. Testing highlight delete & reader_close_pdf...');
+  console.log('7. Testing highlight delete, history delete & reader_close_pdf...');
+  await client.callTool({
+    name: 'reader_delete_highlight',
+    arguments: { docId: doc.docId, highlightId: pureHlId },
+  });
   const delRes = await client.callTool({
     name: 'reader_delete_highlight',
     arguments: { docId: doc.docId, highlightId: hlId },
   });
   assert.equal(delRes.structuredContent.highlights.length, 0);
 
+  // Test persisted translation history delete & clear-all via reader_delete_history
+  const histClearInit = await client.callTool({
+    name: 'reader_delete_history',
+    arguments: { clearAll: true },
+  });
+  assert.equal(histClearInit.structuredContent.history.length, 0);
+
   const closeRes = await client.callTool({ name: 'reader_close_pdf', arguments: {} });
   assert.equal(closeRes.structuredContent.ok, true);
-  console.log('   OK: Delete highlight & close active PDF verified');
+  console.log('   OK: Delete highlight, delete history & close active PDF verified');
 
   console.log('8. Testing v1.2.0 desktop/local import improvements (content-hash dedup, Chinese name, quoted/file URI path, readingTheme, remove_recent)...');
   const rawPdfBytes = fs.readFileSync(mock.pdfPath);
@@ -663,18 +720,36 @@ try {
       'Organic solar cell de-\nvices pro-\ncessed from non-\nhalogenated solvents with p-\ntype inter-\nface and mini-\nmodule design achieve 20.8%\npower conversion efficiency.';
     const tr1 = await client.callTool({
       name: 'reader_translate',
-      arguments: { text: samplePdfText, cleanPdf: true, targetLang: 'zh-CN' },
+      arguments: {
+        text: samplePdfText,
+        cleanPdf: true,
+        targetLang: 'zh-CN',
+        docId: doc.docId,
+        sourcePath: doc.sourcePath,
+        fileName: 'Test Paper',
+        pageNum: 1,
+        rects: [{ x: 0.1, y: 0.2, w: 0.5, h: 0.03 }],
+        pdfRects: [[60, 600, 360, 624]],
+        recordHistory: true,
+      },
     });
     const t1 = tr1.structuredContent;
     assert.ok(t1.cleanedText.includes('devices processed from non-halogenated'), `Got: ${t1.cleanedText}`);
     assert.ok(t1.cleanedText.includes('p-type interface and mini-module'), `Got: ${t1.cleanedText}`);
     assert.ok(/[\u4e00-\u9fff]/.test(t1.translatedText));
+    assert.ok(Array.isArray(t1.history) && t1.history.length >= 1, 'Translation history must be persisted');
+    const histIdToDelete = t1.history[0].id;
+    const delHist1 = await client.callTool({
+      name: 'reader_delete_history',
+      arguments: { id: histIdToDelete },
+    });
+    assert.ok(!delHist1.structuredContent.history.some((h) => h.id === histIdToDelete), 'Single history item must be deleted');
     const tr2 = await client.callTool({
       name: 'reader_translate',
       arguments: { text: samplePdfText, cleanPdf: true, targetLang: 'zh-CN' },
     });
     assert.equal(tr2.structuredContent.cached, true);
-    console.log(`   OK: [${t1.engineUsed}, ${t1.durationMs}ms] "${t1.translatedText}" (cache hit OK)`);
+    console.log(`   OK: [${t1.engineUsed}, ${t1.durationMs}ms] "${t1.translatedText}" (cache hit + history delete OK)`);
   }
 
   console.log('\nALL PORTABLE E2E TESTS PASSED!');

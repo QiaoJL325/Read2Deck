@@ -50,12 +50,17 @@ export interface DocHighlightsFile {
 
 export interface TranslationHistoryItem {
   id: string;
+  docId?: string;
+  sourcePath?: string;
+  fileName?: string;
   pageNum: number;
   originalText: string;
   cleanedText: string;
   translatedText: string;
   engine: string;
   targetLang: TargetLanguage;
+  rects?: NormalizedRect[];
+  pdfRects?: Array<[number, number, number, number]>;
   cached?: boolean;
   timestamp: number;
 }
@@ -221,6 +226,7 @@ export interface OpenPdfPayload {
   recentFiles: RecentPdfEntry[];
   contextPdfs: ContextPdfEntry[];
   localPdfs?: LocalQuickPdfEntry[];
+  history?: TranslationHistoryItem[];
   settings: PublicTranslatorSettings;
 }
 

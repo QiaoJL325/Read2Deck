@@ -99,7 +99,8 @@
         </button>
         <button id="btn-studio" class="btn btn-studio" title="根据多篇文献划重点一键制作组会汇报 PPT 与结构化笔记 (快捷键 P)">
           <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="10.2" rx="1.8"/><path d="M10 13.7V17M6.5 17h7M5.8 7.6h3.2M5.8 10.4h5.4M13 7.3l1.7 1.7-1.7 1.7"/></svg>
-          <span class="btn-label">组会PPT</span>
+          <span class="studio-label-full">组会PPT</span>
+          <span class="studio-label-short">PPT</span>
           <span id="studio-count-pill" class="count-pill hidden">0</span>
         </button>
         <button id="btn-inspector" class="btn btn-ghost" title="打开/收起译文笔记、Zotero 详情与目录抽屉">
@@ -129,6 +130,7 @@
       </div>
       <div class="ribbon-actions">
         <button id="btn-ribbon-staged" class="mini-btn mini-btn-ai hidden" title="聊天输入框已挂载的文献引用，点击清空">📎 已引用 0 段 ✕</button>
+        <button id="btn-ribbon-studio" class="mini-btn mini-btn-studio" title="根据多篇文献划重点一键制作组会 PPT 与结构化笔记 (快捷键 P)">📊 PPT</button>
         <button id="btn-ribbon-zotero-open" class="mini-btn hidden" title="在 Zotero 桌面端直接打开此页">↗ Zotero</button>
         <button id="btn-ribbon-sync" class="mini-btn mini-btn-accent hidden" title="将本篇划词翻译笔记同步写入 Zotero">↑ 同步</button>
         <button id="btn-ribbon-search" class="mini-btn mini-btn-icon" title="在当前 PDF 内查找 (Ctrl+F)" aria-label="查找">
@@ -378,10 +380,14 @@
       </div>
     </div>
 
-    <!-- Floating Selection Choice Bar (翻译 / 问 AI / 引用 / 复制) -->
+    <!-- Floating Selection Choice Bar (翻译 / 高亮 / 问 AI / 引用 / 复制) -->
     <div id="selection-bar" class="selection-bar hidden" role="toolbar" aria-label="划词操作">
       <button id="sel-btn-translate" class="sel-bar-btn sel-bar-translate" type="button" title="翻译选中内容 (快捷键 T)">
         <span class="trigger-icon">译</span> 翻译
+      </button>
+      <span class="sel-bar-sep"></span>
+      <button id="sel-btn-highlight" class="sel-bar-btn sel-bar-hl" type="button" title="立即高亮标记选中段落，可随时点击高亮再翻译或批注 (快捷键 H)">
+        <span id="sel-hl-swatch" class="sel-hl-swatch"></span> 高亮
       </button>
       <span class="sel-bar-sep"></span>
       <button id="sel-btn-ask-ai" class="sel-bar-btn sel-bar-ai" type="button" title="针对选中文字直接向当前对话 AI 提问 (快捷键 A)">
@@ -503,6 +509,7 @@
 
         <div id="pop-result-wrap" class="pop-result-wrap">
           <div id="pop-translation" class="pop-translation" contenteditable="true" spellcheck="false" title="可直接编辑译文后再高亮保存"></div>
+          <button id="pop-btn-quick-trans" type="button" class="mini-btn mini-btn-accent hidden" style="margin-top:4px">译 立即翻译这段高亮</button>
           <div id="pop-meta-line" class="pop-meta-line"></div>
         </div>
 
@@ -523,6 +530,7 @@
           <button id="pop-btn-note" class="pop-act-btn" title="添加个人批注">批注</button>
           <button id="pop-btn-copy" class="pop-act-btn" title="复制译文">复制</button>
           <button id="pop-btn-highlight" class="pop-act-btn pop-act-primary" title="在 PDF 上高亮并保存译文">高亮保存</button>
+          <button id="pop-btn-del-hl" class="pop-act-btn pop-act-danger hidden" title="删除当前 PDF 高亮标记">删除</button>
           <button id="pop-btn-zotero" class="pop-act-btn pop-act-zotero hidden" title="高亮并直接写入 Zotero 笔记">存 Zotero</button>
           <button id="pop-btn-ai" class="pop-act-btn pop-act-ai" title="针对这段话输入自定义问题向 AI 提问">✨ 问 AI</button>
           <button id="pop-btn-context" class="pop-act-btn" title="挂载到对话输入框上下文（支持多段累计）">📎 引用</button>
@@ -631,7 +639,7 @@
             </label>
           </div>
 
-          <div class="set-section">
+          <div id="set-zotero-section" class="set-section">
             <h3>Zotero 深度联动</h3>
             <div id="set-zotero-info" class="info-box">正在检测本地 Zotero 配置…</div>
             <div class="set-grid">
@@ -872,6 +880,35 @@
           <div class="modal-foot-right">
             <button id="btn-studio-cancel" type="button" class="btn btn-ghost">关闭</button>
             <button id="studio-btn-generate" type="button" class="btn btn-primary">一键生成 PPT 与笔记</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Zotero Sync Actionable Guidance Modal (when Zotero Desktop is running without Web API) -->
+    <div id="zotero-guide-backdrop" class="modal-backdrop hidden">
+      <div class="modal-card zotero-guide-card" role="dialog" aria-label="同步笔记到 Zotero">
+        <div class="modal-head">
+          <div class="studio-head-title">
+            <span class="z-badge">Z</span>
+            <h2>同步到 Zotero 的 3 种快捷方式</h2>
+          </div>
+          <button id="zotero-guide-close" class="icon-btn" title="关闭 (Esc)">✕</button>
+        </div>
+        <div class="modal-body">
+          <div id="zotero-guide-desc" class="info-box">
+            检测到 Zotero 桌面端正在运行。为防止并发写入损坏本地 <code>zotero.sqlite</code>，你的高亮与译文已安全保存在插件中，请选择以下任一方式完成同步：
+          </div>
+          <div class="zotero-guide-actions">
+            <button id="zotero-guide-copy-rich" type="button" class="btn btn-primary zotero-guide-btn">
+              📋 一键复制 Zotero 富文本笔记（Ctrl+V 直接粘贴，最快）
+            </button>
+            <button id="zotero-guide-open-settings" type="button" class="btn btn-ghost zotero-guide-btn">
+              ⚙️ 配置 Zotero Web API Key（支持 Zotero 运行时自动实时同步）
+            </button>
+            <button id="zotero-guide-retry" type="button" class="btn btn-zotero zotero-guide-btn">
+              🔄 我已关闭 Zotero 桌面端，立即安全写入本地库
+            </button>
           </div>
         </div>
       </div>

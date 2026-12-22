@@ -95,7 +95,7 @@ function registerBinaryToken(filePath: string): string {
 
 const server = new McpServer({
   name: 'zotero-pdf-translator',
-  version: '1.3.0',
+  version: '1.4.0',
 });
 
 // 1. Register MCP App self-contained HTML UI resource
@@ -772,6 +772,7 @@ server.registerTool(
       recentFiles,
       contextPdfs: store.discoverContextPdfs(),
       localPdfs: store.discoverQuickLocalPdfs(),
+      history: store.listHistory(),
       settings: toPublicSettings(settings),
     };
 
@@ -862,44 +863,100 @@ server.registerTool(
   },
 );
 
-server.registerTool(
-  'reader_translate',
-  {
-    description: 'App-only: translate selected PDF text using configured translation engine.',
-    inputSchema: {
-      text: z.string().min(1).max(20000),
-      engine: z.enum(['google', 'llm', 'deepl', 'mymemory']).optional(),
-      targetLang: z.enum(['zh-CN', 'en', 'zh-TW', 'ja']).optional(),
-      cleanPdf: z.boolean().optional(),
-      bypassCache: z.boolean().optional(),
-      paperTitle: z.string().optional(),
-    },
-    _meta: APP_ONLY_META,
-  },
-  async ({ text, engine, targetLang, cleanPdf, bypassCache, paperTitle }) => {
-    const settings = store.getSettings();
-    const res = await translator.translate({
-      text,
-      settings,
-      engineOverride: engine,
-      targetLangOverride: targetLang,
-      cleanPdfOverride: cleanPdf,
-      bypassCache,
-      paperTitle,
-    });
-    return {
-      content: [{ type: 'text' as const, text: res.translatedText }],
-      structuredContent: res as unknown as Record<string, unknown>,
-    };
-  },
-);
-
 const rectSchema = z.object({
   x: z.number(),
   y: z.number(),
   w: z.number(),
   h: z.number(),
 });
+
+const pdfRectSchema = z.array(z.number()).min(4).max(4);
+
+function normalizePdfRects(raw?: number[][] | null): Array<[number, number, number, number]> | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const cleaned: Array<[number, number, number, number]> = [];
+  for (const r of raw) {
+    if (Array.isArray(r) && r.length >= 4 && r.slice(0, 4).every((n) => Number.isFinite(n))) {
+      cleaned.push([r[0], r[1], r[2], r[3]]);
+    }
+  }
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+server.registerTool(
+  'reader_translate',
+  {
+    description: 'App-only: translate selected PDF text using configured translation engine.',
+    inputSchema: {
+      text: z.string().min(1).max(20000),
+      engine: z.enum(['google', 'llm', 'deepl', 'mymemory']).nullish(),
+      targetLang: z.enum(['zh-CN', 'en', 'zh-TW', 'ja']).nullish(),
+      cleanPdf: z.boolean().nullish(),
+      bypassCache: z.boolean().nullish(),
+      paperTitle: z.string().nullish(),
+      docId: z.string().nullish(),
+      sourcePath: z.string().nullish(),
+      fileName: z.string().nullish(),
+      pageNum: z.number().int().min(1).nullish(),
+      rects: z.array(rectSchema).nullish(),
+      pdfRects: z.array(pdfRectSchema).nullish(),
+      recordHistory: z.boolean().nullish(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({
+    text,
+    engine,
+    targetLang,
+    cleanPdf,
+    bypassCache,
+    paperTitle,
+    docId,
+    sourcePath,
+    fileName,
+    pageNum,
+    rects,
+    pdfRects,
+    recordHistory,
+  }) => {
+    const settings = store.getSettings();
+    const res = await translator.translate({
+      text,
+      settings,
+      engineOverride: engine ?? undefined,
+      targetLangOverride: targetLang ?? undefined,
+      cleanPdfOverride: cleanPdf ?? undefined,
+      bypassCache: bypassCache ?? undefined,
+      paperTitle: paperTitle ?? undefined,
+    });
+    let history = undefined;
+    if (recordHistory !== false && typeof pageNum === 'number' && pageNum >= 1) {
+      history = store.addHistoryItem({
+        id: `hist_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+        docId: docId || undefined,
+        sourcePath: sourcePath || undefined,
+        fileName: fileName || paperTitle || undefined,
+        pageNum,
+        originalText: res.originalText,
+        cleanedText: res.cleanedText,
+        translatedText: res.translatedText,
+        engine: res.engineUsed,
+        targetLang: res.targetLang,
+        rects: Array.isArray(rects) ? rects : undefined,
+        pdfRects: normalizePdfRects(pdfRects),
+        cached: res.cached,
+        timestamp: Date.now(),
+      });
+    }
+    return {
+      content: [{ type: 'text' as const, text: res.translatedText }],
+      structuredContent: {
+        ...(res as unknown as Record<string, unknown>),
+        ...(history ? { history } : {}),
+      },
+    };
+  },
+);
 
 const highlightSchema = z.object({
   id: z.string().min(1),
@@ -910,14 +967,14 @@ const highlightSchema = z.object({
   engine: z.string(),
   targetLang: z.enum(['zh-CN', 'en', 'zh-TW', 'ja']),
   color: z.enum(['yellow', 'blue', 'green', 'pink', 'purple']),
-  comment: z.string().optional(),
+  comment: z.string().nullish(),
   rects: z.array(rectSchema),
-  pdfRects: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])).optional(),
+  pdfRects: z.array(pdfRectSchema).nullish(),
   createdAt: z.number(),
   updatedAt: z.number(),
-  syncedToZotero: z.boolean().optional(),
-  zoteroNoteKey: z.string().optional(),
-  zoteroAnnotationKey: z.string().optional(),
+  syncedToZotero: z.boolean().nullish(),
+  zoteroNoteKey: z.string().nullish(),
+  zoteroAnnotationKey: z.string().nullish(),
 });
 
 server.registerTool(
@@ -927,23 +984,70 @@ server.registerTool(
     inputSchema: {
       docId: z.string().min(1),
       sourcePath: z.string().min(1),
-      zoteroItemKey: z.string().optional(),
-      zoteroAttachmentKey: z.string().optional(),
+      zoteroItemKey: z.string().nullish(),
+      zoteroAttachmentKey: z.string().nullish(),
       highlight: highlightSchema,
     },
     _meta: APP_ONLY_META,
   },
   async ({ docId, sourcePath, zoteroItemKey, zoteroAttachmentKey, highlight }) => {
+    const cleanNote: PdfHighlightNote = {
+      id: highlight.id,
+      pageNum: highlight.pageNum,
+      originalText: highlight.originalText,
+      cleanedText: highlight.cleanedText,
+      translatedText: highlight.translatedText,
+      engine: highlight.engine,
+      targetLang: highlight.targetLang,
+      color: highlight.color,
+      comment: highlight.comment?.trim() || undefined,
+      rects: (highlight.rects || []).filter(
+        (r) => Number.isFinite(r.x) && Number.isFinite(r.y) && Number.isFinite(r.w) && Number.isFinite(r.h),
+      ),
+      pdfRects: normalizePdfRects(highlight.pdfRects),
+      createdAt: highlight.createdAt,
+      updatedAt: highlight.updatedAt,
+      syncedToZotero: highlight.syncedToZotero ?? undefined,
+      zoteroNoteKey: highlight.zoteroNoteKey || undefined,
+      zoteroAnnotationKey: highlight.zoteroAnnotationKey || undefined,
+    };
     const saved = store.upsertHighlight({
       docId,
       sourcePath,
-      zoteroItemKey,
-      zoteroAttachmentKey,
-      highlight: highlight as PdfHighlightNote,
+      zoteroItemKey: zoteroItemKey || undefined,
+      zoteroAttachmentKey: zoteroAttachmentKey || undefined,
+      highlight: cleanNote,
     });
     return {
       content: [{ type: 'text' as const, text: 'saved' }],
       structuredContent: { highlights: saved.highlights, updatedAt: saved.updatedAt },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_delete_history',
+  {
+    description: 'App-only: delete a single translation history item or clear translation history.',
+    inputSchema: {
+      id: z.string().nullish(),
+      clearAll: z.boolean().nullish(),
+      docId: z.string().nullish(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ id, clearAll, docId }) => {
+    let history;
+    if (clearAll) {
+      history = store.clearHistory(docId || undefined);
+    } else if (id) {
+      history = store.deleteHistoryItem(id);
+    } else {
+      history = store.listHistory();
+    }
+    return {
+      content: [{ type: 'text' as const, text: `remaining:${history.length}` }],
+      structuredContent: { history },
     };
   },
 );
@@ -1080,10 +1184,10 @@ server.registerTool(
     inputSchema: {
       docId: z.string().min(1),
       itemKey: z.string().min(1),
-      attachmentKey: z.string().optional(),
-      highlightIds: z.array(z.string()).optional(),
-      mode: z.enum(['append', 'new']).optional(),
-      alsoCreateAnnotation: z.boolean().optional(),
+      attachmentKey: z.string().nullish(),
+      highlightIds: z.array(z.string()).nullish(),
+      mode: z.enum(['append', 'new']).nullish(),
+      alsoCreateAnnotation: z.boolean().nullish(),
     },
     _meta: APP_ONLY_META,
   },
@@ -1101,10 +1205,10 @@ server.registerTool(
       settings,
       pluginDataDir: store.dataDir,
       itemKey,
-      attachmentKey,
+      attachmentKey: attachmentKey || undefined,
       highlights: targets,
       mode: mode ?? 'append',
-      alsoCreateAnnotation,
+      alsoCreateAnnotation: alsoCreateAnnotation ?? undefined,
     });
 
     let updatedHighlights = allHighlights;
@@ -1730,6 +1834,7 @@ server.registerTool(
         contextPdfs: store.discoverContextPdfs(),
         localPdfs: store.discoverQuickLocalPdfs(),
         highlightedPaperCount: store.listAllHighlightFiles().length,
+        history: store.listHistory(),
         zoteroStatus,
       },
     };

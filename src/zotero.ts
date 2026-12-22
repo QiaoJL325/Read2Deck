@@ -197,7 +197,10 @@ function buildNoteEntriesHtml(highlights: PdfHighlightNote[]): string {
     });
     const colorHex = HIGHLIGHT_HEX[h.color] || '#ffd400';
     const origHtml = escapeHtml(h.cleanedText || h.originalText).replace(/\n/g, '<br>');
-    const transHtml = escapeHtml(h.translatedText).replace(/\n/g, '<br>');
+    const transTrimmed = (h.translatedText || '').trim();
+    const transHtml = transTrimmed
+      ? `<p><strong>译文：</strong>${escapeHtml(transTrimmed).replace(/\n/g, '<br>')}</p>`
+      : '';
     const commentHtml = h.comment?.trim()
       ? `<p><strong>批注：</strong>${escapeHtml(h.comment.trim()).replace(/\n/g, '<br>')}</p>`
       : '';
@@ -207,7 +210,7 @@ function buildNoteEntriesHtml(highlights: PdfHighlightNote[]): string {
         `<p><span style="background-color:${colorHex};padding:1px 5px;border-radius:3px;"><strong>P.${h.pageNum}</strong></span> ` +
         `<span style="color:#666;font-size:0.88em;">[${escapeHtml(h.engine)} · ${escapeHtml(timeStr)}]</span></p>` +
         `<blockquote><p>${origHtml}</p></blockquote>` +
-        `<p><strong>译文：</strong>${transHtml}</p>` +
+        transHtml +
         commentHtml +
         `<hr/></div>`,
     );
@@ -1206,9 +1209,12 @@ export class ZoteroService {
           parentItem: attachmentKey,
           annotationType: 'highlight',
           annotationText: h.cleanedText || h.originalText,
-          annotationComment: h.comment?.trim()
-            ? `${h.translatedText}\n\n[批注] ${h.comment.trim()}`
-            : h.translatedText,
+          annotationComment: [
+            (h.translatedText || '').trim(),
+            h.comment?.trim() ? `[批注] ${h.comment.trim()}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
           annotationColor: HIGHLIGHT_HEX[h.color] || '#ffd400',
           annotationPageLabel: String(h.pageNum),
           annotationSortIndex: formatZoteroSortIndex(h.pageNum, h.pdfRects),
@@ -1404,10 +1410,16 @@ export class ZoteroService {
 
       // Optionally also write native Zotero PDF highlight annotations (itemAnnotations)
       const annotationKeys: Record<string, string> = {};
-      if (alsoCreateAnnotation && annTypeRow && attachmentKey) {
+      const effectiveAttKey = attachmentKey || itemKey;
+      if (alsoCreateAnnotation && annTypeRow && effectiveAttKey) {
         const attRow = db
-          .prepare('SELECT itemID, libraryID FROM items WHERE key = ?')
-          .get(attachmentKey) as { itemID: number; libraryID: number } | undefined;
+          .prepare(
+            `SELECT i.itemID, i.libraryID
+             FROM items i
+             JOIN itemAttachments a ON a.itemID = i.itemID
+             WHERE i.key = ?`,
+          )
+          .get(effectiveAttKey) as { itemID: number; libraryID: number } | undefined;
         if (attRow) {
           const checkKeyStmt = db.prepare('SELECT 1 FROM items WHERE key = ? AND libraryID = ?');
           const insItemStmt = db.prepare(
@@ -1434,9 +1446,12 @@ export class ZoteroService {
               annKey,
             );
             const newAnnId = Number(rItem.lastInsertRowid);
-            const commentText = h.comment?.trim()
-              ? `${h.translatedText}\n\n[批注] ${h.comment.trim()}`
-              : h.translatedText;
+            const commentText = [
+              (h.translatedText || '').trim(),
+              h.comment?.trim() ? `[批注] ${h.comment.trim()}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n');
             const posJson = JSON.stringify({
               pageIndex: Math.max(0, h.pageNum - 1),
               rects: h.pdfRects,

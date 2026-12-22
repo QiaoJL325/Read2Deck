@@ -11,6 +11,7 @@ import type {
   PdfHighlightNote,
   PublicTranslatorSettings,
   RecentPdfEntry,
+  TranslationHistoryItem,
   TranslatorSettings,
 } from './types.js';
 
@@ -166,6 +167,7 @@ export class ReaderStore {
   private readonly settingsPath: string;
   private readonly statePath: string;
   private readonly contextPdfsPath: string;
+  private readonly historyPath: string;
 
   constructor(dataDir: string) {
     this.dataDir = dataDir;
@@ -174,6 +176,7 @@ export class ReaderStore {
     this.settingsPath = path.join(dataDir, 'settings.json');
     this.statePath = path.join(dataDir, 'state.json');
     this.contextPdfsPath = path.join(dataDir, 'context-pdfs.json');
+    this.historyPath = path.join(dataDir, 'history.json');
 
     fs.mkdirSync(this.highlightsDir, { recursive: true });
     fs.mkdirSync(this.uploadsDir, { recursive: true });
@@ -546,6 +549,65 @@ export class ReaderStore {
       // ignore
     }
     return files.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  }
+
+  private readAllHistory(): TranslationHistoryItem[] {
+    try {
+      if (!fs.existsSync(this.historyPath)) return [];
+      const parsed = JSON.parse(fs.readFileSync(this.historyPath, 'utf8')) as {
+        items?: TranslationHistoryItem[];
+      };
+      return Array.isArray(parsed.items) ? parsed.items : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private writeAllHistory(items: TranslationHistoryItem[]): void {
+    fs.writeFileSync(
+      this.historyPath,
+      JSON.stringify({ version: 1, updatedAt: Date.now(), items: items.slice(0, 80) }, null, 2),
+      'utf8',
+    );
+  }
+
+  listHistory(docId?: string): TranslationHistoryItem[] {
+    const all = this.readAllHistory();
+    if (!docId) return all;
+    return all.filter((it) => !it.docId || it.docId === docId);
+  }
+
+  addHistoryItem(item: TranslationHistoryItem): TranslationHistoryItem[] {
+    const all = this.readAllHistory();
+    const normText = (item.cleanedText || item.originalText).trim();
+    const filtered = all.filter(
+      (existing) =>
+        !(
+          existing.docId === item.docId &&
+          existing.pageNum === item.pageNum &&
+          existing.targetLang === item.targetLang &&
+          (existing.cleanedText || existing.originalText).trim() === normText
+        ),
+    );
+    const next = [item, ...filtered].slice(0, 80);
+    this.writeAllHistory(next);
+    return next;
+  }
+
+  deleteHistoryItem(id: string): TranslationHistoryItem[] {
+    const next = this.readAllHistory().filter((it) => it.id !== id);
+    this.writeAllHistory(next);
+    return next;
+  }
+
+  clearHistory(docId?: string): TranslationHistoryItem[] {
+    if (!docId) {
+      this.writeAllHistory([]);
+      return [];
+    }
+    const next = this.readAllHistory().filter((it) => it.docId && it.docId !== docId);
+    this.writeAllHistory(next);
+    return next;
   }
 }
 
