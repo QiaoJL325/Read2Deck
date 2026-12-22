@@ -6202,10 +6202,41 @@ function bindEvents(): void {
 // ---------------------------------------------------------------------------
 // Bootstrap & MCP App Lifecycle
 // ---------------------------------------------------------------------------
+async function resetToWelcomeHome(): Promise<void> {
+  openSequenceId += 1;
+  openTabs = [];
+  await cleanupCurrentPdf();
+
+  closeAllDropdowns();
+  toggleZoteroDrawer(false);
+  inspectorDrawer.classList.add('hidden');
+  btnInspector.classList.remove('active');
+  studioBackdrop.classList.add('hidden');
+  settingsBackdrop.classList.add('hidden');
+  zoteroGuideBackdrop.classList.add('hidden');
+
+  welcomeTabUserChosen = false;
+  welcomePathInput.value = '';
+  viewport.scrollTop = 0;
+
+  if (stagedContextBlocks.length > 0) {
+    stagedContextBlocks = [];
+    updateStagedContextIndicators();
+    if (canUpdateContext) {
+      void syncStagedContextsToHost().catch(() => {});
+    }
+  }
+
+  renderHighlightsTab();
+  renderZoteroDetailTab();
+  showWelcomeView();
+}
+
 function handleInitialPayload(data: {
   initialPath?: string | null;
   initialPaths?: string[];
   initialPage?: number;
+  resetToWelcome?: boolean;
   error?: string | null;
   zoteroStatus?: ZoteroStatus;
   recentFiles?: RecentPdfEntry[];
@@ -6228,21 +6259,30 @@ function handleInitialPayload(data: {
       ? [data.initialPath]
       : [];
 
-  if (list.length > 0) {
+  if (list.length > 0 && !data.resetToWelcome) {
     for (const p of list.slice(1)) {
       upsertTab(p, p.split(/[\\/]/).pop() || 'PDF', false, 0);
     }
     void openPdf({ path: list[0], page: data.initialPage });
   } else {
-    showWelcomeView();
-    void refreshZoteroLibrary();
+    void resetToWelcomeHome().then(() => {
+      void refreshZoteroLibrary();
+    });
   }
 }
 
 app.ontoolinput = ({ arguments: args }) => {
-  const a = args as { path?: string; paths?: string[]; page?: number } | undefined;
+  const a = args as {
+    path?: string;
+    paths?: string[];
+    zoteroKey?: string;
+    query?: string;
+    page?: number;
+  } | undefined;
   if (a?.path || a?.paths?.length) {
     pendingOpenRequest = { path: a.path, paths: a.paths, page: a.page };
+  } else if (!a?.zoteroKey && !a?.query) {
+    pendingOpenRequest = null;
   }
 };
 

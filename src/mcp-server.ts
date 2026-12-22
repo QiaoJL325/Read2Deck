@@ -237,7 +237,7 @@ registerAppTool(
   {
     title: '文献翻译',
     description:
-      '在右侧边栏打开 PDF 文献划词翻译阅读器（支持与 Zotero 文献库深度联动）。可传本地 PDF 绝对路径 path / paths，或传 Zotero 条目/附件 key (zoteroKey)，或传关键词 query 自动匹配 Zotero 含 PDF 文献打开；不传参数时自动展示 Zotero 文献库与最近打开的 PDF。',
+      '在右侧边栏打开 Read2Deck 文献划词翻译阅读器（支持与 Zotero 文献库深度联动）。可传本地 PDF 绝对路径 path / paths，或传 Zotero 条目/附件 key (zoteroKey)，或传关键词 query 自动匹配 Zotero 含 PDF 文献直接打开；不传参数时始终回归原始欢迎主页，可随时选择桌面/本地 PDF、Zotero 文献或最近阅读。',
     inputSchema: {
       path: z.string().optional().describe('可选：单个本地 PDF 文件的绝对路径'),
       paths: z.array(z.string()).optional().describe('可选：一次性导入多篇本地 PDF 到标签页的路径数组'),
@@ -322,6 +322,7 @@ registerAppTool(
     const initialPaths: string[] = [];
     const skippedErrors: string[] = [];
     let initialPath: string | null = null;
+    let resetToWelcome = false;
 
     if (rawPaths.length > 0) {
       const seen = new Set<string>();
@@ -351,10 +352,11 @@ registerAppTool(
         errorMsg = skippedErrors[0] ?? '未找到有效的 PDF 文件。';
       }
     } else if (!errorMsg) {
-      // Empty launch: auto-pick active/recent PDF or latest uploaded conversation PDF, else welcome + Zotero drawer
-      const active = store.getActivePath();
-      initialPath = active ?? contextPdfs[0]?.path ?? null;
-      if (initialPath) initialPaths.push(initialPath);
+      // Fresh empty launch (e.g. new conversation / sidebar open): always return to the original Welcome Hub
+      // instead of auto-reopening a PDF left over from a previous conversation.
+      store.clearActivePdf();
+      initialPath = null;
+      resetToWelcome = true;
     }
 
     const initialPage = args?.page ?? (initialPath ? store.getLastPage(initialPath) : 1);
@@ -364,6 +366,7 @@ registerAppTool(
       initialPath,
       initialPaths,
       initialPage,
+      resetToWelcome,
       error: errorMsg,
       skippedErrors,
       zoteroStatus,
@@ -2251,12 +2254,13 @@ server.registerTool(
   async ({ path: targetPath, page }) => {
     const settings = store.getSettings();
     const zoteroStatus = await zotero.getStatus(settings);
-    const initialPath = targetPath?.trim() || store.getActivePath() || null;
+    const initialPath = targetPath?.trim() || null;
     const bridge = await ensureWebBridge();
     const url = bridge.createLaunchUrl({
       initialPath,
       initialPaths: initialPath ? [initialPath] : [],
       initialPage: page ?? (initialPath ? store.getLastPage(initialPath) : 1),
+      resetToWelcome: !initialPath,
       zoteroStatus,
       recentFiles: store.listRecentPdfs(),
       contextPdfs: store.discoverContextPdfs(),

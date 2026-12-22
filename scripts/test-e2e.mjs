@@ -478,7 +478,20 @@ try {
 
   const closeRes = await client.callTool({ name: 'reader_close_pdf', arguments: {} });
   assert.equal(closeRes.structuredContent.ok, true);
-  console.log('   OK: Delete highlight, delete history & close active PDF verified');
+
+  // Verify fresh empty open_pdf_translator({}) ALWAYS returns to original Welcome Hub
+  // even after another PDF was left open and context-pdfs.json contains older PDFs
+  await client.callTool({ name: 'reader_open_pdf', arguments: { zoteroKey: mock.itemKey } });
+  fs.writeFileSync(
+    path.join(tmpDataDir, 'context-pdfs.json'),
+    JSON.stringify({ updatedAt: Date.now(), pdfs: [{ path: mock.pdfPath, fileName: path.basename(mock.pdfPath) }] }),
+    'utf8',
+  );
+  const freshOpenRes = await client.callTool({ name: 'open_pdf_translator', arguments: {} });
+  assert.equal(freshOpenRes.structuredContent.initialPath, null, 'Empty open_pdf_translator({}) must not auto-open previous PDF');
+  assert.equal(freshOpenRes.structuredContent.initialPaths.length, 0, 'Empty open_pdf_translator({}) must have empty initialPaths');
+  assert.equal(freshOpenRes.structuredContent.resetToWelcome, true, 'Empty open_pdf_translator({}) must signal resetToWelcome');
+  console.log('   OK: Delete highlight, delete history, close PDF & fresh-launch welcome reset verified');
 
   console.log('8. Testing v1.2.0 desktop/local import improvements (content-hash dedup, Chinese name, quoted/file URI path, readingTheme, remove_recent)...');
   const rawPdfBytes = fs.readFileSync(mock.pdfPath);
