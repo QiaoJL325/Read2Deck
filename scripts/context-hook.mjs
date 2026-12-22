@@ -108,7 +108,8 @@ async function main() {
 
   const now = Date.now();
   if (isSessionStart) {
-    // New conversation started: clear stale PDFs from previous conversations
+    // New conversation started:
+    // 1. Clear stale conversation PDFs from previous conversations
     const fresh = Array.from(found).map((p) => ({
       path: p,
       fileName: path.basename(p),
@@ -122,6 +123,35 @@ async function main() {
         JSON.stringify({ updatedAt: now, pdfs: fresh }, null, 2),
         'utf8',
       );
+    } catch {
+      // Ignore transient hook write errors
+    }
+
+    // 2. Clear previous conversation's Studio reference list so PPT Studio starts clean
+    try {
+      const studioRefPath = path.join(dataDir, 'studio-references.json');
+      fs.writeFileSync(
+        studioRefPath,
+        JSON.stringify({ version: 1, updatedAt: now, items: [] }, null, 2),
+        'utf8',
+      );
+    } catch {
+      // Ignore transient hook write errors
+    }
+
+    // 3. Advance studioResetAt boundary & clear activePath so previous highlights become historical (unchecked by default)
+    try {
+      const statePath = path.join(dataDir, 'state.json');
+      let st = { recentFiles: [] };
+      if (fs.existsSync(statePath)) {
+        const parsed = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+        if (parsed && typeof parsed === 'object') st = parsed;
+      }
+      delete st.activePath;
+      delete st.activeOpenedAt;
+      st.studioResetAt = now;
+      if (!Array.isArray(st.recentFiles)) st.recentFiles = [];
+      fs.writeFileSync(statePath, JSON.stringify(st, null, 2), 'utf8');
     } catch {
       // Ignore transient hook write errors
     }

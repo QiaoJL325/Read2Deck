@@ -934,6 +934,100 @@ try {
   fs.rmSync(tmpExportDir, { recursive: true, force: true });
   console.log(`   OK: Generated valid ${g.slideCount}-slide PPTX (${(pptBuf.length / 1024).toFixed(1)} KB), structured MD notes & AI customPlan PPTX`);
 
+  // 9d. Studio session reset, historical highlight demotion, SessionStart hook reset, and clear-highlights APIs
+  console.log('9d. Testing Studio reset, historical highlight demotion, SessionStart reset & highlight clear APIs...');
+  const resetRes = await client.callTool({
+    name: 'reader_studio_reset',
+    arguments: { includeZoteroAnnotatedPapers: false },
+  });
+  assert.equal(resetRes.structuredContent.ok, true);
+  assert.equal(resetRes.structuredContent.highlightedPaperCount, 0, 'Resetting Studio must reset active highlightedPaperCount to 0');
+  const resetDoc1 = resetRes.structuredContent.papers.find((p) => p.docId === doc.docId);
+  assert.ok(resetDoc1 && resetDoc1.pluginHighlightCount >= 2, 'Reset must preserve historical highlights on disk');
+  assert.equal(resetDoc1.isHistoricalOnly, true, 'Old highlights must be demoted to isHistoricalOnly after Studio reset');
+  assert.equal(resetDoc1.currentSessionHighlightCount, 0);
+  assert.ok(
+    !resetRes.structuredContent.papers.some((p) => p.docId === zRefDocId),
+    'Reset must clear previously added Studio references',
+  );
+
+  // Save a brand-new highlight on doc1 after reset -> should become current-session immediately!
+  await new Promise((r) => setTimeout(r, 15));
+  const afterResetTs = Date.now();
+  const postResetSave = await client.callTool({
+    name: 'reader_save_highlight',
+    arguments: {
+      docId: doc.docId,
+      sourcePath: doc.sourcePath,
+      zoteroItemKey: mock.itemKey,
+      highlight: {
+        id: 'hl_after_reset_1',
+        pageNum: 4,
+        originalText: 'Post-reset fresh highlight for current session verification.',
+        cleanedText: 'Post-reset fresh highlight for current session verification.',
+        translatedText: '重置后的新会话划线验证。',
+        engine: 'google',
+        targetLang: 'zh-CN',
+        color: 'yellow',
+        rects: [{ x: 0.1, y: 0.4, w: 0.5, h: 0.03 }],
+        createdAt: afterResetTs,
+        updatedAt: afterResetTs,
+      },
+    },
+  });
+  assert.equal(postResetSave.structuredContent.highlightedPaperCount, 1, 'New highlight after reset must increment active highlightedPaperCount to 1');
+
+  const postResetList = await client.callTool({
+    name: 'reader_studio_list_papers',
+    arguments: { includeZoteroAnnotatedPapers: false, forceRefresh: true },
+  });
+  const freshDoc1 = postResetList.structuredContent.papers.find((p) => p.docId === doc.docId);
+  const oldDoc2 = postResetList.structuredContent.papers.find((p) => p.docId === doc2.docId);
+  assert.equal(freshDoc1?.isHistoricalOnly, undefined, 'Paper with new highlight after reset must not be historical-only');
+  assert.equal(freshDoc1?.currentSessionHighlightCount, 1);
+  assert.equal(oldDoc2?.isHistoricalOnly, true, 'Untouched previous paper must remain historical-only');
+
+  // Verify SessionStart hook also resets studio-references.json & studioResetAt
+  await new Promise((r) => setTimeout(r, 15));
+  const { execFileSync } = await import('node:child_process');
+  execFileSync(process.execPath, [path.join(rootDir, 'scripts', 'context-hook.mjs')], {
+    input: JSON.stringify({ hook_event_name: 'SessionStart' }),
+    env: { ...process.env, PLUGIN_DATA: tmpDataDir },
+    encoding: 'utf8',
+  });
+  const afterHookCtx = await client.callTool({
+    name: 'reader_get_context_docs',
+    arguments: {},
+  });
+  assert.equal(afterHookCtx.structuredContent.highlightedPaperCount, 0, 'SessionStart hook must reset active highlightedPaperCount to 0');
+
+  // Clear single doc highlights vs clear all highlights
+  const clearDoc1Res = await client.callTool({
+    name: 'reader_clear_highlights',
+    arguments: { docId: doc.docId },
+  });
+  assert.equal(clearDoc1Res.structuredContent.ok, true);
+  assert.equal(clearDoc1Res.structuredContent.clearedDocs, 1);
+  const listAfterClear1 = await client.callTool({
+    name: 'reader_studio_list_papers',
+    arguments: { includeZoteroAnnotatedPapers: false },
+  });
+  assert.ok(!listAfterClear1.structuredContent.papers.some((p) => p.docId === doc.docId), 'Cleared doc1 must no longer appear');
+  assert.ok(listAfterClear1.structuredContent.papers.some((p) => p.docId === doc2.docId), 'Uncleared doc2 must still remain');
+
+  const clearAllRes = await client.callTool({
+    name: 'reader_clear_highlights',
+    arguments: { clearAll: true },
+  });
+  assert.equal(clearAllRes.structuredContent.ok, true);
+  assert.ok(clearAllRes.structuredContent.clearedDocs >= 1);
+  const listAfterClearAll = await client.callTool({
+    name: 'reader_studio_list_papers',
+    arguments: { includeZoteroAnnotatedPapers: false },
+  });
+  assert.equal(listAfterClearAll.structuredContent.papers.length, 0, 'Clearing all highlights must remove all highlight files');
+  console.log('   OK: Studio reset, historical demotion, SessionStart hook reset & single/all highlight clear verified');
+
   console.log('10. Testing v1.8.0 Codex Edition (localhost Web Companion bridge, token auth, .codex-plugin manifest & TOML upsert)...');
   const codexPluginManifest = JSON.parse(
     fs.readFileSync(path.join(rootDir, '.codex-plugin', 'plugin.json'), 'utf8'),

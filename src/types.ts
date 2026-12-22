@@ -301,6 +301,7 @@ export interface StudioHighlightItem {
   category: HighlightSemanticCategory;
   comment?: string;
   createdAt: number;
+  isHistorical?: boolean;
 }
 
 export interface StudioReferenceEntry {
@@ -340,6 +341,9 @@ export interface StudioPaperSummary {
   };
   updatedAt: number;
   pluginHighlightCount: number;
+  currentSessionHighlightCount?: number;
+  historicalHighlightCount?: number;
+  isHistoricalOnly?: boolean;
   zoteroAnnotationCount: number;
   hasCoverVisual?: boolean;
   figureCount?: number;

@@ -478,9 +478,11 @@ export function collectStudioPapers(
     extraZoteroKeys?: string[];
     includeZoteroAnnotatedPapers?: boolean;
     includeStoredReferences?: boolean;
+    studioResetAt?: number;
   } = {},
 ): StudioPaperSummary[] {
   const byDocId = new Map<string, StudioPaperSummary>();
+  const studioResetAt = options.studioResetAt ?? store.getStudioResetAt();
 
   const buildFromSource = (params: {
     docId: string;
@@ -497,6 +499,7 @@ export function collectStudioPapers(
       color: HighlightColor;
       comment?: string;
       createdAt: number;
+      updatedAt?: number;
       zoteroAnnotationKey?: string;
     }>;
     zItemOverride?: ZoteroItemDetail | null;
@@ -522,18 +525,22 @@ export function collectStudioPapers(
       params.pluginHighlights.map((h) => h.zoteroAnnotationKey).filter(Boolean) as string[],
     );
 
-    const items: StudioHighlightItem[] = params.pluginHighlights.map((h) => ({
-      id: h.id,
-      source: 'plugin',
-      pageNum: h.pageNum,
-      originalText: h.originalText,
-      cleanedText: h.cleanedText || h.originalText,
-      translatedText: h.translatedText || '',
-      color: h.color || 'yellow',
-      category: COLOR_SEMANTICS[h.color || 'yellow'].category,
-      comment: h.comment?.trim() || undefined,
-      createdAt: h.createdAt || params.updatedAt,
-    }));
+    const items: StudioHighlightItem[] = params.pluginHighlights.map((h) => {
+      const ts = h.updatedAt || h.createdAt || params.updatedAt;
+      return {
+        id: h.id,
+        source: 'plugin',
+        pageNum: h.pageNum,
+        originalText: h.originalText,
+        cleanedText: h.cleanedText || h.originalText,
+        translatedText: h.translatedText || '',
+        color: h.color || 'yellow',
+        category: COLOR_SEMANTICS[h.color || 'yellow'].category,
+        comment: h.comment?.trim() || undefined,
+        createdAt: h.createdAt || params.updatedAt,
+        isHistorical: studioResetAt > 0 && ts < studioResetAt ? true : undefined,
+      };
+    });
 
     let zAnnCount = 0;
     if (zItem?.annotations?.length) {
@@ -579,6 +586,11 @@ export function collectStudioPapers(
 
     const fallbackFileTitle = params.fileName ? params.fileName.replace(/\.pdf$/i, '') : 'Untitled Reference';
 
+    const pluginItems = dedupedItems.filter((h) => h.source === 'plugin');
+    const currentSessionHighlightCount = pluginItems.filter((h) => !h.isHistorical).length;
+    const historicalHighlightCount = pluginItems.filter((h) => Boolean(h.isHistorical)).length;
+    const isHistoricalOnly = !refMeta && pluginItems.length > 0 && currentSessionHighlightCount === 0;
+
     return {
       docId: params.docId,
       sourcePath: params.sourcePath,
@@ -594,7 +606,10 @@ export function collectStudioPapers(
       zoteroItemKey: zItem?.key || params.zoteroItemKey,
       citations: zItem?.citations,
       updatedAt: params.updatedAt,
-      pluginHighlightCount: dedupedItems.filter((h) => h.source === 'plugin').length,
+      pluginHighlightCount: pluginItems.length,
+      currentSessionHighlightCount,
+      historicalHighlightCount,
+      isHistoricalOnly: isHistoricalOnly || undefined,
       zoteroAnnotationCount: dedupedItems.filter((h) => h.source === 'zotero').length || (zAnnCount > 0 ? 0 : 0),
       hasCoverVisual: Boolean(visuals?.cover),
       figureCount: visuals?.figures?.length ?? 0,
@@ -686,6 +701,7 @@ export function collectStudioPapers(
       byDocId.set(params.docId, {
         ...existing,
         isReferenceAdded: true,
+        isHistoricalOnly: undefined,
         addedFrom: params.refMeta.addedFrom ?? existing.addedFrom,
         referenceRoleNote: params.refMeta.roleNote ?? existing.referenceRoleNote,
         referenceExcerpt: params.refMeta.extractedSnippet ?? existing.referenceExcerpt,
@@ -801,6 +817,11 @@ export function collectStudioPapers(
       const newHasPdf = Boolean(paper.sourcePath && fs.existsSync(paper.sourcePath));
       const preferNewSource = !existingHasPdf && newHasPdf;
       const bestVisuals = existing.visuals?.cover ? existing.visuals : paper.visuals || existing.visuals;
+      const combinedPlugin = combined.filter((h) => h.source === 'plugin');
+      const curCount = combinedPlugin.filter((h) => !h.isHistorical).length;
+      const histCount = combinedPlugin.filter((h) => Boolean(h.isHistorical)).length;
+      const mergedRefAdded = Boolean(existing.isReferenceAdded || paper.isReferenceAdded);
+      const mergedHistoricalOnly = !mergedRefAdded && combinedPlugin.length > 0 && curCount === 0;
       mergedByIdentity.set(idKey, {
         ...existing,
         sourcePath: preferNewSource ? paper.sourcePath : existing.sourcePath,
@@ -810,12 +831,15 @@ export function collectStudioPapers(
         year: existing.year || paper.year,
         updatedAt: Math.max(existing.updatedAt, paper.updatedAt),
         highlights: combined,
-        pluginHighlightCount: combined.filter((h) => h.source === 'plugin').length,
+        pluginHighlightCount: combinedPlugin.length,
+        currentSessionHighlightCount: curCount,
+        historicalHighlightCount: histCount,
+        isHistoricalOnly: mergedHistoricalOnly || undefined,
         zoteroAnnotationCount: combined.filter((h) => h.source === 'zotero').length,
         visuals: bestVisuals,
         hasCoverVisual: Boolean(bestVisuals?.cover),
         figureCount: bestVisuals?.figures?.length ?? 0,
-        isReferenceAdded: Boolean(existing.isReferenceAdded || paper.isReferenceAdded) || undefined,
+        isReferenceAdded: mergedRefAdded || undefined,
         addedFrom: existing.addedFrom || paper.addedFrom,
         referenceRoleNote: existing.referenceRoleNote || paper.referenceRoleNote,
         referenceExcerpt: existing.referenceExcerpt || paper.referenceExcerpt,
@@ -824,12 +848,21 @@ export function collectStudioPapers(
     }
   }
 
-  return Array.from(mergedByIdentity.values()).sort(
-    (a, b) =>
+  return Array.from(mergedByIdentity.values()).sort((a, b) => {
+    const aCurrent = (a.currentSessionHighlightCount ?? a.pluginHighlightCount) > 0 || Boolean(a.isReferenceAdded) ? 1 : 0;
+    const bCurrent = (b.currentSessionHighlightCount ?? b.pluginHighlightCount) > 0 || Boolean(b.isReferenceAdded) ? 1 : 0;
+    if (bCurrent !== aCurrent) return bCurrent - aCurrent;
+    const aHistOnly = a.isHistoricalOnly ? 1 : 0;
+    const bHistOnly = b.isHistoricalOnly ? 1 : 0;
+    if (aHistOnly !== bHistOnly) return aHistOnly - bHistOnly;
+    return (
+      (b.currentSessionHighlightCount ?? b.pluginHighlightCount) -
+        (a.currentSessionHighlightCount ?? a.pluginHighlightCount) ||
       b.pluginHighlightCount - a.pluginHighlightCount ||
       (b.highlights.length > 0 ? 1 : 0) - (a.highlights.length > 0 ? 1 : 0) ||
-      b.updatedAt - a.updatedAt,
-  );
+      b.updatedAt - a.updatedAt
+    );
+  });
 }
 
 /**

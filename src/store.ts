@@ -23,6 +23,7 @@ export const MAX_PDF_BYTES = 150 * 1024 * 1024; // 150 MiB
 interface AppStateFile {
   activePath?: string;
   activeOpenedAt?: number;
+  studioResetAt?: number;
   lastPickerDir?: string;
   lastExportDir?: string;
   lastPresenter?: string;
@@ -221,6 +222,7 @@ export class ReaderStore {
         return {
           activePath: parsed.activePath,
           activeOpenedAt: parsed.activeOpenedAt,
+          studioResetAt: typeof parsed.studioResetAt === 'number' ? parsed.studioResetAt : undefined,
           lastPickerDir: parsed.lastPickerDir,
           lastExportDir: parsed.lastExportDir,
           lastPresenter: parsed.lastPresenter,
@@ -289,6 +291,40 @@ export class ReaderStore {
     const st = this.readState();
     if (st.activePath && fs.existsSync(st.activePath)) return st.activePath;
     return undefined;
+  }
+
+  getStudioResetAt(): number {
+    const val = this.readState().studioResetAt;
+    return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : 0;
+  }
+
+  resetStudioSession(): { studioResetAt: number } {
+    const now = Date.now();
+    const st = this.readState();
+    st.studioResetAt = now;
+    this.writeState(st);
+    this.clearStudioReferences();
+    return { studioResetAt: now };
+  }
+
+  clearStudioReferences(): void {
+    this.writeStudioReferences([]);
+  }
+
+  countActiveStudioPapers(): number {
+    const resetAt = this.getStudioResetAt();
+    const activeIds = new Set<string>();
+    for (const file of this.listAllHighlightFiles()) {
+      const hasCurrent = file.highlights.some((h) => {
+        const ts = h.updatedAt || h.createdAt || file.updatedAt || 0;
+        return resetAt <= 0 || ts >= resetAt;
+      });
+      if (hasCurrent) activeIds.add(file.docId);
+    }
+    for (const ref of this.listStudioReferences()) {
+      if (ref.docId) activeIds.add(ref.docId);
+    }
+    return activeIds.size;
   }
 
   clearActivePdf(onlyIfPath?: string): void {
@@ -605,6 +641,43 @@ export class ReaderStore {
     if (!existing) return null;
     existing.highlights = existing.highlights.filter((h) => h.id !== highlightId);
     return this.saveHighlightsFile(existing);
+  }
+
+  clearDocHighlights(docId: string): boolean {
+    const fp = this.getHighlightsFilePath(docId);
+    try {
+      if (fs.existsSync(fp)) {
+        fs.unlinkSync(fp);
+        return true;
+      }
+    } catch {
+      // Fallback to overwriting with empty list
+      const existing = this.loadHighlights(docId);
+      if (existing) {
+        existing.highlights = [];
+        this.saveHighlightsFile(existing);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  clearAllHighlights(): { clearedDocs: number } {
+    let clearedDocs = 0;
+    try {
+      for (const name of fs.readdirSync(this.highlightsDir)) {
+        if (!name.endsWith('.json')) continue;
+        try {
+          fs.unlinkSync(path.join(this.highlightsDir, name));
+          clearedDocs += 1;
+        } catch {
+          // ignore individual unlink failure
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return { clearedDocs };
   }
 
   markHighlightsSynced(

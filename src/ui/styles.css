@@ -3325,6 +3325,50 @@ input[type="checkbox"] {
   border-color: var(--border-primary);
 }
 
+.studio-paper-card.is-historical:not(.selected) {
+  opacity: 0.76;
+}
+
+.studio-paper-card.is-historical:not(.selected):hover {
+  opacity: 1;
+}
+
+.studio-section-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 2px 2px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+
+.studio-section-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-primary);
+}
+
+.dropdown-item-danger .dropdown-item-title {
+  color: var(--danger);
+}
+
+.dropdown-item-danger:hover {
+  background: var(--danger-soft);
+}
+
+.dropdown-item-danger.armed {
+  background: var(--danger-soft);
+}
+
+.hist-clear-btn.armed {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: var(--radius-pill);
+  padding: 2px 8px;
+}
+
 .studio-paper-head {
   display: flex;
   align-items: flex-start;

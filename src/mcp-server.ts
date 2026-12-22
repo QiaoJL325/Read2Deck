@@ -373,7 +373,7 @@ registerAppTool(
       recentFiles,
       contextPdfs,
       localPdfs: store.discoverQuickLocalPdfs(),
-      highlightedPaperCount: store.listAllHighlightFiles().length,
+      highlightedPaperCount: store.countActiveStudioPapers(),
       settings: toPublicSettings(settings),
     };
 
@@ -1147,7 +1147,11 @@ server.registerTool(
     });
     return {
       content: [{ type: 'text' as const, text: 'saved' }],
-      structuredContent: { highlights: saved.highlights, updatedAt: saved.updatedAt },
+      structuredContent: {
+        highlights: saved.highlights,
+        updatedAt: saved.updatedAt,
+        highlightedPaperCount: store.countActiveStudioPapers(),
+      },
     };
   },
 );
@@ -1193,7 +1197,39 @@ server.registerTool(
     const saved = store.deleteHighlight(docId, highlightId);
     return {
       content: [{ type: 'text' as const, text: 'deleted' }],
-      structuredContent: { highlights: saved?.highlights ?? [] },
+      structuredContent: {
+        highlights: saved?.highlights ?? [],
+        highlightedPaperCount: store.countActiveStudioPapers(),
+      },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_clear_highlights',
+  {
+    description: 'App-only: clear all saved highlights for a single PDF or across all PDFs.',
+    inputSchema: {
+      docId: z.string().nullish(),
+      clearAll: z.boolean().nullish(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ docId, clearAll }) => {
+    let clearedDocs = 0;
+    if (clearAll) {
+      clearedDocs = store.clearAllHighlights().clearedDocs;
+    } else if (docId) {
+      clearedDocs = store.clearDocHighlights(docId) ? 1 : 0;
+    }
+    return {
+      content: [{ type: 'text' as const, text: `cleared:${clearedDocs}` }],
+      structuredContent: {
+        ok: true,
+        clearedDocs,
+        highlights: [],
+        highlightedPaperCount: store.countActiveStudioPapers(),
+      },
     };
   },
 );
@@ -1792,11 +1828,13 @@ server.registerTool(
     inputSchema: {
       extraPaths: z.array(z.string()).optional(),
       includeZoteroAnnotatedPapers: z.boolean().optional(),
+      forceRefresh: z.boolean().optional(),
     },
     _meta: APP_ONLY_META,
   },
-  async ({ extraPaths, includeZoteroAnnotatedPapers }) => {
+  async ({ extraPaths, includeZoteroAnnotatedPapers, forceRefresh }) => {
     const settings = store.getSettings();
+    if (forceRefresh) zotero.invalidateCache();
     const papers = collectStudioPapers(store, zotero, settings, {
       extraPaths,
       includeZoteroAnnotatedPapers: includeZoteroAnnotatedPapers !== false,
@@ -1810,11 +1848,44 @@ server.registerTool(
       content: [{ type: 'text' as const, text: `Found ${papers.length} papers for Studio` }],
       structuredContent: {
         papers,
-        localPdfs: store.discoverQuickLocalPdfs(24),
+        localPdfs: store.discoverQuickLocalPdfs({ forceRefreshDirs: Boolean(forceRefresh) }),
+        studioResetAt: store.getStudioResetAt(),
+        highlightedPaperCount: store.countActiveStudioPapers(),
         defaultExportDir: store.getLastExportDir() || resolveDefaultExportDir(),
         lastPresenter: store.getLastPresenter(),
         hasLlmConfigured,
         llmModel: settings.llmModel,
+      },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_studio_reset',
+  {
+    description: 'App-only: reset Meeting PPT Studio session (clear added references, demote older highlights to historical, reset active badge count).',
+    inputSchema: {
+      extraPaths: z.array(z.string()).optional(),
+      includeZoteroAnnotatedPapers: z.boolean().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ extraPaths, includeZoteroAnnotatedPapers }) => {
+    const { studioResetAt } = store.resetStudioSession();
+    const settings = store.getSettings();
+    const papers = collectStudioPapers(store, zotero, settings, {
+      extraPaths,
+      includeZoteroAnnotatedPapers: includeZoteroAnnotatedPapers !== false,
+      includeStoredReferences: true,
+      studioResetAt,
+    });
+    return {
+      content: [{ type: 'text' as const, text: 'reset' }],
+      structuredContent: {
+        ok: true,
+        studioResetAt,
+        papers,
+        highlightedPaperCount: store.countActiveStudioPapers(),
       },
     };
   },
@@ -1925,7 +1996,8 @@ server.registerTool(
         alreadyExistedCount,
         skipped,
         papers,
-        localPdfs: store.discoverQuickLocalPdfs(24),
+        highlightedPaperCount: store.countActiveStudioPapers(),
+        localPdfs: store.discoverQuickLocalPdfs(),
       },
     };
   },
@@ -1953,7 +2025,11 @@ server.registerTool(
     });
     return {
       content: [{ type: 'text' as const, text: 'removed' }],
-      structuredContent: { ok: true, papers },
+      structuredContent: {
+        ok: true,
+        papers,
+        highlightedPaperCount: store.countActiveStudioPapers(),
+      },
     };
   },
 );
@@ -2235,7 +2311,7 @@ server.registerTool(
         recentFiles: store.listRecentPdfs(),
         contextPdfs: store.discoverContextPdfs(),
         localPdfs: store.discoverQuickLocalPdfs({ forceRefreshDirs: Boolean(forceRefresh) }),
-        highlightedPaperCount: store.listAllHighlightFiles().length,
+        highlightedPaperCount: store.countActiveStudioPapers(),
         history: store.listHistory(),
         zoteroStatus,
       },
@@ -2267,7 +2343,7 @@ server.registerTool(
       recentFiles: store.listRecentPdfs(),
       contextPdfs: store.discoverContextPdfs(),
       localPdfs: store.discoverQuickLocalPdfs(),
-      highlightedPaperCount: store.listAllHighlightFiles().length,
+      highlightedPaperCount: store.countActiveStudioPapers(),
       settings: toPublicSettings(settings),
     });
     if (process.env.ZPT_NO_AUTO_BROWSER !== '1') {

@@ -358,7 +358,7 @@
           <div class="insp-toolbar">
             <button id="btn-sync-all-zotero" class="text-action-btn" title="将高亮与译文写入 Zotero 笔记">同步 Zotero</button>
             <div class="dropdown-wrap">
-              <button id="btn-insp-export-menu" class="text-action-btn" type="button" title="复制富文本笔记或导出 Markdown">导出 ▾</button>
+              <button id="btn-insp-export-menu" class="text-action-btn" type="button" title="导出笔记、刷新或清空划线">更多 ▾</button>
               <div id="insp-export-menu" class="dropdown-menu dropdown-compact hidden">
                 <button id="btn-copy-rich-notes" class="dropdown-item" type="button">
                   <span class="dropdown-item-title">复制富文本笔记</span>
@@ -367,6 +367,19 @@
                 <button id="btn-export-md" class="dropdown-item" type="button">
                   <span class="dropdown-item-title">导出双语 Markdown (.md)</span>
                   <span class="dropdown-item-sub">保存完整原文与译文</span>
+                </button>
+                <div class="prefs-divider"></div>
+                <button id="btn-hl-refresh" class="dropdown-item" type="button">
+                  <span class="dropdown-item-title">刷新划线与历史</span>
+                  <span class="dropdown-item-sub">同步最新计数与译文记录</span>
+                </button>
+                <button id="btn-hl-clear-doc" class="dropdown-item dropdown-item-danger" type="button">
+                  <span class="dropdown-item-title">清空本篇划线</span>
+                  <span class="dropdown-item-sub">删除当前 PDF 的全部划线</span>
+                </button>
+                <button id="btn-hl-clear-all" class="dropdown-item dropdown-item-danger" type="button">
+                  <span class="dropdown-item-title">清空全部划线</span>
+                  <span class="dropdown-item-sub">删除所有 PDF 已保存划线</span>
                 </button>
               </div>
             </div>
@@ -742,6 +755,7 @@
               <div class="studio-action-right">
                 <button id="studio-sel-all" type="button" class="text-action-btn">全选</button>
                 <button id="studio-sel-none" type="button" class="text-action-btn">清空</button>
+                <button id="studio-btn-reset" type="button" class="text-action-btn" title="重置工坊已选文献、参考文献与生成结果，旧划线降级为历史划线">重置工坊</button>
                 <div class="dropdown-wrap">
                   <button id="studio-btn-filter" type="button" class="text-action-btn" title="筛选范围、Zotero 标注与高亮颜色">
                     筛选 <span id="studio-filter-dot" class="inline-dot hidden"></span>▾
@@ -765,6 +779,11 @@
                       <button type="button" class="studio-color-chip active" data-studio-color="pink"><i style="background:#f43f5e"></i>局限思考</button>
                       <button type="button" class="studio-color-chip active" data-studio-color="purple"><i style="background:#8b5cf6"></i>背景启发</button>
                     </div>
+                    <div class="prefs-divider"></div>
+                    <button id="studio-btn-clear-all-hl" type="button" class="dropdown-item dropdown-item-danger" style="padding:6px 4px">
+                      <span class="dropdown-item-title">清空全部本地划线</span>
+                      <span class="dropdown-item-sub">删除所有 PDF 已保存划线</span>
+                    </button>
                   </div>
                 </div>
               </div>
