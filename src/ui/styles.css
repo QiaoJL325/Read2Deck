@@ -2896,7 +2896,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   padding: 12px 22px 16px;
   border-top: 1px solid var(--border-primary);
   flex-shrink: 0;
@@ -3331,6 +3332,16 @@ input[type="checkbox"] {
 
 .studio-paper-card.is-historical:not(.selected):hover {
   opacity: 1;
+}
+
+.studio-hist-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-primary);
 }
 
 .studio-section-divider {

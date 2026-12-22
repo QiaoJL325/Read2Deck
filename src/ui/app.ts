@@ -513,6 +513,7 @@ let studioPapers: StudioPaperSummary[] = [];
 let studioSelectedDocIds = new Set<string>();
 let studioExcludedHlIds = new Set<string>();
 let studioExpandedDocIds = new Set<string>();
+let studioShowHistorical = false;
 let studioActiveColors = new Set<HighlightColor>(['yellow', 'blue', 'green', 'pink', 'purple']);
 let studioTheme: PptThemeId = 'norman_editorial';
 const capturedCoverDocIds = new Set<string>();
@@ -4060,17 +4061,16 @@ function renderStudioPapersList(): void {
 
   const currentPapers = visiblePapers.filter((p) => !p.isHistoricalOnly);
   const historicalPapers = visiblePapers.filter((p) => Boolean(p.isHistoricalOnly));
-  const orderedPapers = [...currentPapers, ...historicalPapers];
-  let historicalDividerAdded = false;
 
-  for (const p of orderedPapers) {
-    if (p.isHistoricalOnly && !historicalDividerAdded) {
-      historicalDividerAdded = true;
-      const divEl = document.createElement('div');
-      divEl.className = 'studio-section-divider';
-      divEl.textContent = `历史划线（${historicalPapers.length} 篇 · 默认不勾选）`;
-      studioPapersList.appendChild(divEl);
-    }
+  if (currentPapers.length === 0) {
+    const emptyEl = document.createElement('div');
+    emptyEl.className = 'empty-state';
+    emptyEl.innerHTML =
+      '当前对话暂无已划重点或已添加的文献。<br/>点击上方「<strong>添加参考文献</strong>」从 Zotero 或桌面导入，或在阅读器中划词「高亮保存」。';
+    studioPapersList.appendChild(emptyEl);
+  }
+
+  const renderPaperCard = (p: StudioPaperSummary) => {
     const filteredHls = getFilteredHighlightsForPaper(p);
     const isRefOnly = isStudioPaperReferenceOnly(p);
     const isPaperChecked = studioSelectedDocIds.has(p.docId);
@@ -4251,6 +4251,48 @@ function renderStudioPapersList(): void {
     }
 
     studioPapersList.appendChild(card);
+  };
+
+  for (const p of currentPapers) {
+    renderPaperCard(p);
+  }
+
+  if (historicalPapers.length > 0) {
+    const toggleRow = document.createElement('div');
+    toggleRow.className = 'studio-hist-toggle-row';
+    toggleRow.innerHTML = `
+      <button type="button" class="text-action-btn act-toggle-hist">
+        ${studioShowHistorical ? '▾' : '▸'} 历史划线（${historicalPapers.length} 篇${studioShowHistorical ? '' : ' · 已折叠'}）
+      </button>
+      <button type="button" class="hist-clear-btn act-clear-hist" title="彻底删除所有历史划线记录">清空历史</button>
+    `;
+    toggleRow.querySelector('.act-toggle-hist')?.addEventListener('click', () => {
+      studioShowHistorical = !studioShowHistorical;
+      renderStudioPapersList();
+    });
+    const clearHistBtn = toggleRow.querySelector<HTMLButtonElement>('.act-clear-hist')!;
+    clearHistBtn.addEventListener('click', () => {
+      handleTwoStepConfirm(clearHistBtn, '确认清空？', async () => {
+        for (const hp of historicalPapers) {
+          await callToolJson('reader_clear_highlights', { docId: hp.docId });
+          if (currentDoc && currentDoc.docId === hp.docId) {
+            highlights = [];
+            renderAllPageHighlights();
+            renderHighlightsTab();
+          }
+        }
+        studioShowHistorical = false;
+        await refreshStudioData(false, false);
+        showToast(`已清空 ${historicalPapers.length} 篇历史划线`);
+      });
+    });
+    studioPapersList.appendChild(toggleRow);
+
+    if (studioShowHistorical) {
+      for (const p of historicalPapers) {
+        renderPaperCard(p);
+      }
+    }
   }
 
   updateStudioCountersAndTitle();
@@ -4270,6 +4312,7 @@ function clearStudioTransientUi(): void {
   studioSelectedDocIds.clear();
   studioExcludedHlIds.clear();
   studioExpandedDocIds.clear();
+  studioShowHistorical = false;
   studioActiveColors = new Set<HighlightColor>(['yellow', 'blue', 'green', 'pink', 'purple']);
   studioColorFilters.querySelectorAll<HTMLButtonElement>('.studio-color-chip').forEach((chip) => {
     chip.classList.add('active');
@@ -4374,6 +4417,9 @@ async function refreshStudioData(resetSelection = false, forceRefresh = false): 
 
 function openStudioModal(): void {
   studioTitleTouched = false;
+  studioShowHistorical = false;
+  studioSelectedDocIds.clear();
+  studioExcludedHlIds.clear();
   setStudioRefPickerOpen(false);
   studioFilterMenu.classList.add('hidden');
   updateStudioFilterDot();
@@ -5891,7 +5937,10 @@ function bindEvents(): void {
   });
   studioSelAll.addEventListener('click', () => {
     studioExcludedHlIds.clear();
-    for (const p of studioPapers) studioSelectedDocIds.add(p.docId);
+    for (const p of studioPapers) {
+      if (p.isHistoricalOnly && !studioShowHistorical) continue;
+      studioSelectedDocIds.add(p.docId);
+    }
     renderStudioPapersList();
   });
   studioSelOpen.addEventListener('click', () => {
