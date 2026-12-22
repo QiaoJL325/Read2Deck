@@ -8,10 +8,12 @@ import * as pdfjsWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 import type {
   ContextPdfEntry,
   HighlightColor,
+  LocalQuickPdfEntry,
   NormalizedRect,
   OpenPdfPayload,
   PdfHighlightNote,
   PublicTranslatorSettings,
+  ReadingTheme,
   RecentPdfEntry,
   TargetLanguage,
   TranslateResult,
@@ -70,7 +72,7 @@ interface OutlineEntry {
 // ---------------------------------------------------------------------------
 // MCP App SDK setup (handlers registered BEFORE connect!)
 // ---------------------------------------------------------------------------
-const app = new App({ name: '文献划词翻译', version: '1.0.0' }, {}, { autoResize: false });
+const app = new App({ name: '文献划词翻译', version: '1.2.0' }, {}, { autoResize: false });
 const pdfAssetCache = new Map<string, Uint8Array>();
 
 function base64ToUint8Array(b64: string): Uint8Array {
@@ -132,9 +134,19 @@ class McpBinaryDataFactory {
 // ---------------------------------------------------------------------------
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
+const hiddenFileInput = $<HTMLInputElement>('hidden-file-input');
+
 const btnZoteroDrawer = $<HTMLButtonElement>('btn-zotero-drawer');
 const zoteroCountPill = $<HTMLSpanElement>('zotero-count-pill');
 const btnOpenPdf = $<HTMLButtonElement>('btn-open-pdf');
+const btnOpenMenu = $<HTMLButtonElement>('btn-open-menu');
+const openMenu = $<HTMLDivElement>('open-menu');
+const menuActNativePick = $<HTMLButtonElement>('menu-act-native-pick');
+const menuActWebPick = $<HTMLButtonElement>('menu-act-web-pick');
+const menuPathInput = $<HTMLInputElement>('menu-path-input');
+const menuPathGo = $<HTMLButtonElement>('menu-path-go');
+const menuRefreshLocal = $<HTMLButtonElement>('menu-refresh-local');
+const openMenuLocalList = $<HTMLDivElement>('open-menu-local-list');
 const btnRecent = $<HTMLButtonElement>('btn-recent');
 const recentMenu = $<HTMLDivElement>('recent-menu');
 
@@ -146,6 +158,9 @@ const pageTotal = $<HTMLSpanElement>('page-total');
 const btnZoomOut = $<HTMLButtonElement>('btn-zoom-out');
 const btnZoomFit = $<HTMLButtonElement>('btn-zoom-fit');
 const btnZoomIn = $<HTMLButtonElement>('btn-zoom-in');
+const btnReadingTheme = $<HTMLButtonElement>('btn-reading-theme');
+const readingThemeDot = $<HTMLSpanElement>('reading-theme-dot');
+const readingThemeLabel = $<HTMLSpanElement>('reading-theme-label');
 
 const btnAutoMode = $<HTMLButtonElement>('btn-auto-mode');
 const autoModeLabel = $<HTMLSpanElement>('auto-mode-label');
@@ -159,7 +174,7 @@ const btnTabAdd = $<HTMLButtonElement>('btn-tab-add');
 const btnTabsCloseAll = $<HTMLButtonElement>('btn-tabs-close-all');
 
 const paperRibbon = $<HTMLDivElement>('paper-ribbon');
-const ribbonZoteroTag = $<HTMLSpanElement>('ribbon-zotero-tag');
+const ribbonZoteroTag = $<HTMLButtonElement>('ribbon-zotero-tag');
 const ribbonTitle = $<HTMLSpanElement>('ribbon-title');
 const ribbonMeta = $<HTMLSpanElement>('ribbon-meta');
 const btnRibbonStaged = $<HTMLButtonElement>('btn-ribbon-staged');
@@ -167,7 +182,9 @@ const btnRibbonZoteroOpen = $<HTMLButtonElement>('btn-ribbon-zotero-open');
 const btnRibbonSync = $<HTMLButtonElement>('btn-ribbon-sync');
 const btnRibbonSearch = $<HTMLButtonElement>('btn-ribbon-search');
 const btnRibbonClose = $<HTMLButtonElement>('btn-ribbon-close');
+const readingProgressFill = $<HTMLDivElement>('reading-progress-fill');
 
+const drawerBackdrop = $<HTMLDivElement>('drawer-backdrop');
 const zoteroDrawer = $<HTMLElement>('zotero-drawer');
 const zoteroStatusDot = $<HTMLSpanElement>('zotero-status-dot');
 const zoteroStatusBar = $<HTMLDivElement>('zotero-status-bar');
@@ -175,15 +192,30 @@ const btnZoteroRefresh = $<HTMLButtonElement>('btn-zotero-refresh');
 const btnZoteroClose = $<HTMLButtonElement>('btn-zotero-close');
 const zoteroSearchInput = $<HTMLInputElement>('zotero-search-input');
 const zoteroPdfOnly = $<HTMLInputElement>('zotero-pdf-only');
+const zoteroSortSelect = $<HTMLSelectElement>('zotero-sort-select');
 const btnToggleCols = $<HTMLButtonElement>('btn-toggle-cols');
 const zoteroCollectionsList = $<HTMLDivElement>('zotero-collections-list');
 const zoteroTagsBar = $<HTMLDivElement>('zotero-tags-bar');
 const zoteroItemsList = $<HTMLDivElement>('zotero-items-list');
 
 const viewport = $<HTMLElement>('viewport');
+const findBar = $<HTMLDivElement>('find-bar');
+const findBarInput = $<HTMLInputElement>('find-bar-input');
+const findBarCount = $<HTMLSpanElement>('find-bar-count');
+const findBarPrev = $<HTMLButtonElement>('find-bar-prev');
+const findBarNext = $<HTMLButtonElement>('find-bar-next');
+const findBarAll = $<HTMLButtonElement>('find-bar-all');
+const findBarClose = $<HTMLButtonElement>('find-bar-close');
+
 const welcomeView = $<HTMLElement>('welcome-view');
 const btnWelcomeZotero = $<HTMLButtonElement>('btn-welcome-zotero');
 const btnWelcomeOpen = $<HTMLButtonElement>('btn-welcome-open');
+const btnWelcomeWebOpen = $<HTMLButtonElement>('btn-welcome-web-open');
+const welcomePathInput = $<HTMLInputElement>('welcome-path-input');
+const btnWelcomePathOpen = $<HTMLButtonElement>('btn-welcome-path-open');
+const welcomeLocalWrap = $<HTMLDivElement>('welcome-local-wrap');
+const welcomeLocalList = $<HTMLDivElement>('welcome-local-list');
+const btnWelcomeRefreshLocal = $<HTMLButtonElement>('btn-welcome-refresh-local');
 const btnWelcomeSeeAll = $<HTMLButtonElement>('btn-welcome-see-all');
 const welcomeZoteroQuick = $<HTMLDivElement>('welcome-zotero-quick');
 const welcomeZoteroGrid = $<HTMLDivElement>('welcome-zotero-grid');
@@ -193,6 +225,8 @@ const welcomeRecentWrap = $<HTMLDivElement>('welcome-recent-wrap');
 const welcomeRecentList = $<HTMLDivElement>('welcome-recent-list');
 const loadingView = $<HTMLDivElement>('loading-view');
 const loadingText = $<HTMLDivElement>('loading-text');
+const loadingProgressWrap = $<HTMLDivElement>('loading-progress-wrap');
+const loadingProgressBar = $<HTMLDivElement>('loading-progress-bar');
 const pagesContainer = $<HTMLDivElement>('pages-container');
 const dropOverlay = $<HTMLDivElement>('drop-overlay');
 
@@ -203,6 +237,8 @@ const btnSyncAllZotero = $<HTMLButtonElement>('btn-sync-all-zotero');
 const btnCopyRichNotes = $<HTMLButtonElement>('btn-copy-rich-notes');
 const btnExportMd = $<HTMLButtonElement>('btn-export-md');
 const btnAiSummarizeNotes = $<HTMLButtonElement>('btn-ai-summarize-notes');
+const hlFilterInput = $<HTMLInputElement>('hl-filter-input');
+const hlFilterColors = $<HTMLDivElement>('hl-filter-colors');
 const highlightsList = $<HTMLDivElement>('highlights-list');
 const zoteroDetailBody = $<HTMLDivElement>('zotero-detail-body');
 const pdfSearchInput = $<HTMLInputElement>('pdf-search-input');
@@ -214,6 +250,7 @@ const selectionBar = $<HTMLDivElement>('selection-bar');
 const selBtnTranslate = $<HTMLButtonElement>('sel-btn-translate');
 const selBtnAskAi = $<HTMLButtonElement>('sel-btn-ask-ai');
 const selBtnQuote = $<HTMLButtonElement>('sel-btn-quote');
+const selBtnCopy = $<HTMLButtonElement>('sel-btn-copy');
 
 const askAiPopover = $<HTMLDivElement>('ask-ai-popover');
 const askAiDragHandle = $<HTMLDivElement>('ask-ai-drag-handle');
@@ -228,6 +265,7 @@ const askAiIncludeTransRow = $<HTMLLabelElement>('ask-ai-include-trans-row');
 const askAiIncludeTrans = $<HTMLInputElement>('ask-ai-include-trans');
 const askAiStagedRow = $<HTMLDivElement>('ask-ai-staged-row');
 const askAiStagedText = $<HTMLSpanElement>('ask-ai-staged-text');
+const askAiStagedChips = $<HTMLDivElement>('ask-ai-staged-chips');
 const askAiClearStaged = $<HTMLButtonElement>('ask-ai-clear-staged');
 const askAiBtnSwitchTrans = $<HTMLButtonElement>('ask-ai-btn-switch-trans');
 const askAiBtnContext = $<HTMLButtonElement>('ask-ai-btn-context');
@@ -243,8 +281,10 @@ const popPin = $<HTMLButtonElement>('pop-pin');
 const popClose = $<HTMLButtonElement>('pop-close');
 const popSourceDetails = $<HTMLDetailsElement>('pop-source-details');
 const popSourcePreview = $<HTMLSpanElement>('pop-source-preview');
+const popSourceLen = $<HTMLSpanElement>('pop-source-len');
 const popPageBadge = $<HTMLSpanElement>('pop-page-badge');
 const popSourceFull = $<HTMLDivElement>('pop-source-full');
+const popBtnCopyOrig = $<HTMLButtonElement>('pop-btn-copy-orig');
 const popLoading = $<HTMLDivElement>('pop-loading');
 const popError = $<HTMLDivElement>('pop-error');
 const popResultWrap = $<HTMLDivElement>('pop-result-wrap');
@@ -305,6 +345,7 @@ let settings: PublicTranslatorSettings = {
   selectActionMode: 'menu',
   autoTranslateOnSelect: false,
   cleanPdfLineBreaks: true,
+  readingTheme: 'original',
   proxyMode: 'auto',
   customProxyUrl: '',
   llmBaseUrl: 'https://api.deepseek.com/v1',
@@ -329,11 +370,21 @@ let zoteroTags: Array<{ name: string; count: number }> = [];
 let zoteroItems: ZoteroItemSummary[] = [];
 let selectedCollectionKey: string | null = null;
 let selectedTag: string | null = null;
+let zoteroSortMode: 'recent' | 'year' | 'title' = 'recent';
 let colsCollapsed = false;
 
 let recentFiles: RecentPdfEntry[] = [];
 let contextPdfs: ContextPdfEntry[] = [];
+let localPdfs: LocalQuickPdfEntry[] = [];
 let openTabs: OpenTab[] = [];
+let pickingInFlight = false;
+
+let hlFilterText = '';
+let hlFilterColor: 'all' | HighlightColor = 'all';
+
+let quickFindHits: Array<{ pageNum: number; snippet: string }> = [];
+let quickFindIndex = -1;
+let quickFindQuery = '';
 
 let currentDoc: OpenPdfPayload | null = null;
 let currentZoteroItem: ZoteroItemDetail | null = null;
@@ -426,6 +477,47 @@ function engineDisplayName(eng: string): string {
   return eng;
 }
 
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatRelativeTime(ms: number): string {
+  const diff = Math.max(0, Date.now() - ms);
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 2) return '刚刚';
+  if (mins < 60) return `${mins} 分钟前`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} 小时前`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `${days} 天前`;
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+function setLoadingProgress(text: string, percent?: number): void {
+  loadingText.textContent = text;
+  if (percent === undefined) {
+    loadingProgressWrap.classList.add('hidden');
+  } else {
+    loadingProgressWrap.classList.remove('hidden');
+    loadingProgressBar.style.width = `${Math.max(0, Math.min(100, Math.round(percent)))}%`;
+  }
+}
+
+function applyReadingTheme(theme: ReadingTheme): void {
+  const valid: ReadingTheme = theme === 'sepia' || theme === 'dark' ? theme : 'original';
+  pagesContainer.dataset.readingTheme = valid;
+  readingThemeDot.className = `theme-swatch swatch-${valid}`;
+  readingThemeLabel.textContent = valid === 'original' ? '纸白' : valid === 'sepia' ? '护眼' : '暗阅';
+}
+
+function updateReadingProgress(): void {
+  const total = Math.max(1, pages.length);
+  const pct = currentDoc ? Math.min(100, Math.max(0, (currentPageNum / total) * 100)) : 0;
+  readingProgressFill.style.width = `${pct.toFixed(1)}%`;
+}
+
 // ---------------------------------------------------------------------------
 // Tabs, Ribbon & Topbar Sync
 // ---------------------------------------------------------------------------
@@ -441,6 +533,8 @@ function updateTopbarAndRibbon(): void {
     ? '当前：划词后直接翻译（点击切换为「翻译 / 问 AI / 引用」选择条）'
     : '当前：划词后弹出「翻译 / 问 AI / 引用」选择条（点击切换为松开即译）';
 
+  applyReadingTheme(settings.readingTheme || 'original');
+  updateReadingProgress();
   updateStagedContextIndicators();
 
   if (zoteroStatus?.available) {
@@ -459,6 +553,7 @@ function updateTopbarAndRibbon(): void {
     const title = currentZoteroItem?.title || currentDoc.fileName;
     ribbonTitle.textContent = title;
     ribbonTitle.title = title;
+    ribbonTitle.classList.toggle('clickable', Boolean(currentZoteroItem));
     if (currentZoteroItem) {
       ribbonZoteroTag.classList.remove('hidden');
       const parts = [currentZoteroItem.authorShort, currentZoteroItem.year, currentZoteroItem.publication].filter(Boolean);
@@ -466,10 +561,10 @@ function updateTopbarAndRibbon(): void {
       btnRibbonZoteroOpen.classList.remove('hidden');
       btnRibbonSync.classList.remove('hidden');
       const unsynced = highlights.filter((h) => !h.syncedToZotero).length;
-      btnRibbonSync.textContent = unsynced > 0 ? `↑ 同步 Zotero (${unsynced})` : '↑ 同步 Zotero';
+      btnRibbonSync.textContent = unsynced > 0 ? `↑ 同步 (${unsynced})` : '↑ 同步';
     } else {
       ribbonZoteroTag.classList.add('hidden');
-      ribbonMeta.textContent = `${(currentDoc.totalBytes / (1024 * 1024)).toFixed(1)} MB`;
+      ribbonMeta.textContent = formatFileSize(currentDoc.totalBytes);
       btnRibbonZoteroOpen.classList.add('hidden');
       btnRibbonSync.classList.add('hidden');
     }
@@ -533,6 +628,12 @@ function renderTabs(): void {
     btn.addEventListener('click', () => {
       if (!isActive) void openPdf({ path: tab.path });
     });
+    btn.addEventListener('auxclick', (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        void closeTab(tab.path);
+      }
+    });
     tabsList.appendChild(btn);
   }
 }
@@ -589,6 +690,7 @@ async function closeAllTabs(): Promise<void> {
 function updatePageIndicator(): void {
   pageInput.value = String(currentPageNum);
   pageTotal.textContent = `/ ${Math.max(1, pages.length)}`;
+  updateReadingProgress();
   if (currentDoc) {
     if (pagePersistTimer !== null) window.clearTimeout(pagePersistTimer);
     const pPath = currentDoc.sourcePath;
@@ -600,9 +702,10 @@ function updatePageIndicator(): void {
 }
 
 // ---------------------------------------------------------------------------
-// Welcome Screen & Recent Menu
+// Welcome Screen, Open Quick Menu & Recent Menu
 // ---------------------------------------------------------------------------
 function showWelcomeView(): void {
+  closeQuickFindBar();
   welcomeView.classList.remove('hidden');
   loadingView.classList.add('hidden');
   pagesContainer.classList.add('hidden');
@@ -610,7 +713,86 @@ function showWelcomeView(): void {
   renderWelcomeLists();
 }
 
+async function refreshContextAndLocalDocs(quiet = true): Promise<void> {
+  try {
+    const ctxData = await callToolJson<{
+      recentFiles: RecentPdfEntry[];
+      contextPdfs: ContextPdfEntry[];
+      localPdfs?: LocalQuickPdfEntry[];
+      zoteroStatus: ZoteroStatus;
+    }>('reader_get_context_docs');
+    recentFiles = ctxData.recentFiles || [];
+    contextPdfs = ctxData.contextPdfs || [];
+    if (Array.isArray(ctxData.localPdfs)) localPdfs = ctxData.localPdfs;
+    zoteroStatus = ctxData.zoteroStatus || zoteroStatus;
+    renderOpenMenuLocalList();
+    if (!currentDoc) renderWelcomeLists();
+    if (!quiet) showToast(`已扫描桌面与下载文件夹，发现 ${localPdfs.length} 篇 PDF`);
+  } catch (err) {
+    if (!quiet) showToast(`刷新本地列表失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+function renderOpenMenuLocalList(): void {
+  openMenuLocalList.innerHTML = '';
+  if (localPdfs.length === 0) {
+    openMenuLocalList.innerHTML = '<div class="empty-state" style="padding:12px 8px">桌面或下载文件夹中暂无 PDF 文件</div>';
+    return;
+  }
+  for (const item of localPdfs.slice(0, 10)) {
+    const btn = document.createElement('button');
+    btn.className = 'dropdown-item';
+    btn.type = 'button';
+    const isDesktop = item.folderLabel === '桌面';
+    btn.innerHTML = `
+      <span class="dropdown-item-title">${escapeHtml(item.fileName)}</span>
+      <span class="dropdown-item-sub">
+        <span class="folder-tag${isDesktop ? '' : ' folder-tag-dl'}">${escapeHtml(item.folderLabel)}</span>
+        <span>${formatFileSize(item.size)} · ${formatRelativeTime(item.mtimeMs)}${item.highlightCount ? ` · ${item.highlightCount} 高亮` : ''}</span>
+      </span>
+    `;
+    btn.addEventListener('click', () => {
+      openMenu.classList.add('hidden');
+      void openPdf({ path: item.path });
+    });
+    openMenuLocalList.appendChild(btn);
+  }
+}
+
+async function removeRecentEntry(targetPath: string): Promise<void> {
+  try {
+    const res = await callToolJson<{ recentFiles: RecentPdfEntry[] }>('reader_remove_recent', {
+      path: targetPath,
+    });
+    recentFiles = res.recentFiles || [];
+    renderRecentDropdown();
+    if (!currentDoc) renderWelcomeLists();
+  } catch {
+    // ignore
+  }
+}
+
 function renderWelcomeLists(): void {
+  // Desktop & Downloads quick PDFs
+  welcomeLocalWrap.classList.toggle('hidden', localPdfs.length === 0);
+  welcomeLocalList.innerHTML = '';
+  for (const f of localPdfs.slice(0, 8)) {
+    const card = document.createElement('button');
+    card.className = 'welcome-card';
+    card.type = 'button';
+    const isDesktop = f.folderLabel === '桌面';
+    card.title = f.path;
+    card.innerHTML = `
+      <div class="welcome-card-title">${escapeHtml(f.fileName)}</div>
+      <div class="welcome-card-meta">
+        <span class="folder-tag${isDesktop ? '' : ' folder-tag-dl'}">${escapeHtml(f.folderLabel)}</span>
+        <span>${formatFileSize(f.size)} · ${formatRelativeTime(f.mtimeMs)}${f.highlightCount ? ` · ${f.highlightCount} 高亮` : ''}</span>
+      </div>
+    `;
+    card.addEventListener('click', () => void openPdf({ path: f.path }));
+    welcomeLocalList.appendChild(card);
+  }
+
   // Zotero quick PDFs
   const pdfItems = zoteroItems.filter((i) => i.hasPdf).slice(0, 8);
   welcomeZoteroQuick.classList.toggle('hidden', pdfItems.length === 0);
@@ -618,6 +800,7 @@ function renderWelcomeLists(): void {
   for (const it of pdfItems) {
     const card = document.createElement('button');
     card.className = 'welcome-card';
+    card.type = 'button';
     card.innerHTML = `
       <div class="welcome-card-title">${escapeHtml(it.title)}</div>
       <div class="welcome-card-meta">${escapeHtml([it.authorShort, it.year, it.publication].filter(Boolean).join(' · ') || it.pdfAttachment?.fileName || '')}</div>
@@ -632,6 +815,7 @@ function renderWelcomeLists(): void {
   for (const c of contextPdfs.slice(0, 6)) {
     const card = document.createElement('button');
     card.className = 'welcome-card';
+    card.type = 'button';
     card.innerHTML = `
       <div class="welcome-card-title">${escapeHtml(c.fileName)}</div>
       <div class="welcome-card-meta">${escapeHtml(c.sourceLabel)}${c.highlightCount ? ` · ${c.highlightCount} 条译文` : ''}</div>
@@ -644,13 +828,26 @@ function renderWelcomeLists(): void {
   welcomeRecentWrap.classList.toggle('hidden', recentFiles.length === 0);
   welcomeRecentList.innerHTML = '';
   for (const r of recentFiles.slice(0, 6)) {
-    const card = document.createElement('button');
+    const card = document.createElement('div');
     card.className = 'welcome-card';
+    card.role = 'button';
+    card.tabIndex = 0;
     card.innerHTML = `
       <div class="welcome-card-title">${escapeHtml(r.zoteroTitle || r.fileName)}</div>
       <div class="welcome-card-meta">第 ${r.lastPage || 1} 页${r.highlightCount ? ` · ${r.highlightCount} 条高亮` : ''}${r.zoteroItemKey ? ' · Zotero' : ''}</div>
+      <button class="welcome-card-del" type="button" title="从最近阅读移除">✕</button>
     `;
+    card.querySelector('.welcome-card-del')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void removeRecentEntry(r.path);
+    });
     card.addEventListener('click', () => void openPdf({ path: r.path }));
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        void openPdf({ path: r.path });
+      }
+    });
     welcomeRecentList.appendChild(card);
   }
 }
@@ -684,6 +881,8 @@ function renderRecentDropdown(): void {
     h.textContent = '最近阅读';
     recentMenu.appendChild(h);
     for (const r of recentFiles.slice(0, 10)) {
+      const row = document.createElement('div');
+      row.className = 'dropdown-item-with-del';
       const btn = document.createElement('button');
       btn.className = 'dropdown-item';
       btn.innerHTML = `<span class="dropdown-item-title">${escapeHtml(r.zoteroTitle || r.fileName)}</span><span class="dropdown-item-sub">P.${r.lastPage || 1}${r.highlightCount ? ` · ${r.highlightCount} 高亮` : ''}${r.zoteroItemKey ? ' · Zotero' : ''}</span>`;
@@ -691,7 +890,16 @@ function renderRecentDropdown(): void {
         recentMenu.classList.add('hidden');
         void openPdf({ path: r.path });
       });
-      recentMenu.appendChild(btn);
+      const del = document.createElement('button');
+      del.className = 'icon-btn dropdown-del-btn';
+      del.title = '移除记录';
+      del.textContent = '✕';
+      del.addEventListener('click', (e) => {
+        e.stopPropagation();
+        void removeRecentEntry(r.path);
+      });
+      row.append(btn, del);
+      recentMenu.appendChild(row);
     }
   }
 
@@ -804,15 +1012,22 @@ function renderZoteroDrawer(): void {
     zoteroTagsBar.classList.add('hidden');
   }
 
-  // Items
+  // Items (sorted according to user selection)
   zoteroItemsList.innerHTML = '';
   if (zoteroItems.length === 0) {
     zoteroItemsList.innerHTML =
-      '<div class="empty-state">当前筛选下没有匹配的文献。<br/>尝试取消勾选「仅 PDF」或切换文集。</div>';
+      '<div class="empty-state">当前筛选下没有匹配的文献。<br/>尝试取消勾选「仅含 PDF」或切换文集。</div>';
     return;
   }
 
-  for (const item of zoteroItems) {
+  const sortedItems = [...zoteroItems];
+  if (zoteroSortMode === 'year') {
+    sortedItems.sort((a, b) => (parseInt(b.year || '0', 10) || 0) - (parseInt(a.year || '0', 10) || 0));
+  } else if (zoteroSortMode === 'title') {
+    sortedItems.sort((a, b) => a.title.localeCompare(b.title));
+  }
+
+  for (const item of sortedItems) {
     const isCurrent = currentZoteroItem?.key === item.key;
     const card = document.createElement('div');
     card.className = `z-item-card${isCurrent ? ' active' : ''}`;
@@ -854,6 +1069,7 @@ function renderZoteroDrawer(): void {
 function toggleZoteroDrawer(force?: boolean): void {
   const show = force !== undefined ? force : zoteroDrawer.classList.contains('hidden');
   zoteroDrawer.classList.toggle('hidden', !show);
+  drawerBackdrop.classList.toggle('hidden', !show);
   btnZoteroDrawer.classList.toggle('active', show);
   if (show) {
     void refreshZoteroLibrary();
@@ -869,7 +1085,7 @@ async function streamPdfBytes(binaryToken: string, totalBytes: number): Promise<
   const CHUNK = 512 * 1024;
   while (offset < totalBytes) {
     const pct = totalBytes > 0 ? Math.min(99, Math.round((offset / totalBytes) * 100)) : 0;
-    loadingText.textContent = `正在加载 PDF 文献… ${pct}%`;
+    setLoadingProgress(`正在加载 PDF 文献… ${pct}%`, pct);
     const chunk = await callToolJson<{
       base64: string;
       bytesRead: number;
@@ -888,6 +1104,7 @@ async function cleanupCurrentPdf(): Promise<void> {
   closeTranslatePopover(true);
   closeAskAiPopover();
   hideSelectionBar();
+  closeQuickFindBar();
   if (pageObserver) {
     pageObserver.disconnect();
     pageObserver = null;
@@ -1220,14 +1437,8 @@ async function loadPdfOutline(): Promise<void> {
   }
 }
 
-async function runPdfFullTextSearch(): Promise<void> {
-  const q = pdfSearchInput.value.trim();
-  if (!q || !pdfDoc) {
-    pdfSearchResults.classList.add('hidden');
-    return;
-  }
-  pdfSearchResults.classList.remove('hidden');
-  pdfSearchResults.innerHTML = '<div class="empty-state">正在检索全文…</div>';
+async function searchPdfPages(q: string): Promise<Array<{ pageNum: number; snippet: string }>> {
+  if (!q || !pdfDoc) return [];
   const qLower = q.toLowerCase();
   const hits: Array<{ pageNum: number; snippet: string }> = [];
 
@@ -1245,7 +1456,7 @@ async function runPdfFullTextSearch(): Promise<void> {
     const lower = text.toLowerCase();
     let idx = lower.indexOf(qLower);
     let countOnPage = 0;
-    while (idx >= 0 && countOnPage < 3 && hits.length < 40) {
+    while (idx >= 0 && countOnPage < 4 && hits.length < 60) {
       const start = Math.max(0, idx - 32);
       const end = Math.min(text.length, idx + q.length + 48);
       hits.push({ pageNum: i, snippet: text.slice(start, end) });
@@ -1253,6 +1464,60 @@ async function runPdfFullTextSearch(): Promise<void> {
       countOnPage++;
     }
   }
+  return hits;
+}
+
+function openQuickFindBar(): void {
+  if (!currentDoc) return;
+  findBar.classList.remove('hidden');
+  findBarInput.focus();
+  findBarInput.select();
+}
+
+function closeQuickFindBar(): void {
+  findBar.classList.add('hidden');
+  quickFindHits = [];
+  quickFindIndex = -1;
+  quickFindQuery = '';
+  findBarCount.textContent = '';
+}
+
+async function runQuickFind(direction: 1 | -1 = 1): Promise<void> {
+  const q = findBarInput.value.trim();
+  if (!q || !pdfDoc) {
+    quickFindHits = [];
+    quickFindIndex = -1;
+    quickFindQuery = '';
+    findBarCount.textContent = '';
+    return;
+  }
+  if (q !== quickFindQuery) {
+    findBarCount.textContent = '…';
+    quickFindQuery = q;
+    quickFindHits = await searchPdfPages(q);
+    quickFindIndex = quickFindHits.length > 0 ? 0 : -1;
+  } else if (quickFindHits.length > 0) {
+    quickFindIndex = (quickFindIndex + direction + quickFindHits.length) % quickFindHits.length;
+  }
+
+  if (quickFindHits.length === 0) {
+    findBarCount.textContent = '0/0';
+    return;
+  }
+  const hit = quickFindHits[quickFindIndex];
+  findBarCount.textContent = `${quickFindIndex + 1}/${quickFindHits.length} (P.${hit.pageNum})`;
+  scrollToPage(hit.pageNum);
+}
+
+async function runPdfFullTextSearch(): Promise<void> {
+  const q = pdfSearchInput.value.trim();
+  if (!q || !pdfDoc) {
+    pdfSearchResults.classList.add('hidden');
+    return;
+  }
+  pdfSearchResults.classList.remove('hidden');
+  pdfSearchResults.innerHTML = '<div class="empty-state">正在检索全文…</div>';
+  const hits = await searchPdfPages(q);
 
   pdfSearchResults.innerHTML = '';
   if (hits.length === 0) {
@@ -1272,14 +1537,15 @@ async function runPdfFullTextSearch(): Promise<void> {
 
 async function openPdf(req: { path?: string; zoteroKey?: string; page?: number }): Promise<void> {
   const seq = ++openSequenceId;
-  welcomeView.classList.add('hidden');
-  pagesContainer.classList.add('hidden');
-  loadingView.classList.remove('hidden');
-  loadingText.textContent = '正在准备文献…';
+  const hadDocBefore = Boolean(currentDoc);
 
   try {
-    await cleanupCurrentPdf();
-    if (seq !== openSequenceId) return;
+    // Validate & resolve PDF on backend FIRST so an invalid path never wipes the currently open paper
+    if (!hadDocBefore) {
+      welcomeView.classList.add('hidden');
+      loadingView.classList.remove('hidden');
+      setLoadingProgress('正在准备文献…');
+    }
 
     const payload = await callToolJson<OpenPdfPayload>('reader_open_pdf', {
       path: req.path,
@@ -1288,12 +1554,21 @@ async function openPdf(req: { path?: string; zoteroKey?: string; page?: number }
     });
     if (seq !== openSequenceId) return;
 
+    welcomeView.classList.add('hidden');
+    pagesContainer.classList.add('hidden');
+    loadingView.classList.remove('hidden');
+    setLoadingProgress('正在切换文献…', 5);
+
+    await cleanupCurrentPdf();
+    if (seq !== openSequenceId) return;
+
     currentDoc = payload;
     currentZoteroItem = payload.zoteroItem;
     zoteroStatus = payload.zoteroStatus;
     highlights = payload.highlights || [];
     recentFiles = payload.recentFiles || recentFiles;
     contextPdfs = payload.contextPdfs || contextPdfs;
+    if (Array.isArray(payload.localPdfs)) localPdfs = payload.localPdfs;
     settings = payload.settings || settings;
 
     upsertTab(
@@ -1306,7 +1581,7 @@ async function openPdf(req: { path?: string; zoteroKey?: string; page?: number }
     const bytes = await streamPdfBytes(payload.binaryToken, payload.totalBytes);
     if (seq !== openSequenceId) return;
 
-    loadingText.textContent = '正在解析 PDF 页面与文本层…';
+    setLoadingProgress('正在解析 PDF 页面与文本层…', 100);
     const task = pdfjsLib.getDocument({
       data: bytes,
       cMapUrl: 'cmaps/',
@@ -1348,8 +1623,12 @@ async function openPdf(req: { path?: string; zoteroKey?: string; page?: number }
     }
   } catch (err) {
     loadingView.classList.add('hidden');
-    showToast(`打开 PDF 失败：${err instanceof Error ? err.message : String(err)}`, 4000);
-    if (!currentDoc) showWelcomeView();
+    showToast(`打开 PDF 失败：${err instanceof Error ? err.message : String(err)}`, 4200);
+    if (currentDoc) {
+      pagesContainer.classList.remove('hidden');
+    } else {
+      showWelcomeView();
+    }
   }
 }
 
@@ -1394,13 +1673,31 @@ function quickCleanPdfText(raw: string): string {
     .replace(/\uFB03/g, 'ffi')
     .replace(/\uFB04/g, 'ffl');
   const keepHyphenPrefixes = new Set([
-    'non', 'self', 'co', 're', 'pre', 'post', 'anti', 'cross', 'high', 'low',
-    'well', 'multi', 'quasi', 'semi', 'inter', 'intra', 'layer', 'side', 'full',
-    'large', 'small', 'all', 'open', 'short', 'long', 'near', 'far', 'photo',
-    'electro', 'thermo', 'nano', 'micro', 'macro', 'p', 'n', 'i', 'j', 'h',
+    'non', 'self', 'well', 'high', 'low', 'cross', 'mini', 'quasi', 'semi', 'anti',
+    'multi', 'single', 'double', 'triple', 'one', 'two', 'three', 'four', 'open',
+    'short', 'long', 'large', 'small', 'full', 'all', 'half', 'wide', 'zero',
+    'solid', 'bulk', 'side', 'layer', 'solution', 'vapor', 'liquid', 'thin', 'thick',
+    'charge', 'energy', 'state', 'time', 'space', 'phase', 'band', 'spin', 'near',
+    'far', 'eco', 'bio', 'green', 'step', 'face', 'edge', 'end', 'top', 'bottom',
+    'left', 'right', 'light', 'dark', 'soft', 'hard', 'fast', 'slow', 'free', 'dual',
+    'by',
   ]);
-  text = text.replace(/([A-Za-z]{1,20})-\s*\n\s*([a-z]{2,})/g, (_m, l: string, r: string) =>
-    keepHyphenPrefixes.has(l.toLowerCase()) ? `${l}-${r}` : `${l}${r}`,
+  const keepHyphenSuffixes = new Set([
+    'type', 'doped', 'based', 'rich', 'poor', 'free', 'like', 'assisted', 'induced',
+    'driven', 'mediated', 'dependent', 'independent', 'sensitive', 'responsive',
+    'active', 'aligned', 'oriented', 'ordered', 'layered', 'bonded', 'linked',
+    'bridged', 'coupled', 'substituted', 'terminated', 'functionalized', 'modified',
+    'treated', 'coated', 'cast', 'processed', 'annealed', 'deposited', 'grown',
+    'etched', 'conjugated', 'stacking', 'shaped', 'sized', 'scale', 'scaled',
+    'level', 'order', 'mode', 'wave', 'gap', 'cell', 'film', 'phase', 'state',
+    'step', 'fold', 'way', 'side', 'end', 'line', 'term', 'range', 'field', 'rate',
+    'yield', 'plane', 'circuit', 'module', 'assembled', 'defined', 'halogenated',
+    'band', 'channel', 'junction', 'hybridized', 'layer',
+  ]);
+  text = text.replace(/([A-Za-z]{1,20})-[ \t]*\n[ \t]*([a-z]{2,})/g, (_m, l: string, r: string) =>
+    keepHyphenPrefixes.has(l.toLowerCase()) || keepHyphenSuffixes.has(r.toLowerCase())
+      ? `${l}-${r}`
+      : `${l}${r}`,
   );
   return text
     .split(/\n{2,}/)
@@ -1485,16 +1782,16 @@ function hideSelectionBar(): void {
 
 function showSelectionBar(sel: ActiveSelectionState): void {
   closeAskAiPopover();
-  const barW = 228;
+  selBtnQuote.classList.toggle('hidden', !canUpdateContext);
+  selectionBar.classList.remove('hidden');
+  const barW = selectionBar.offsetWidth || 268;
   const left = Math.max(8, Math.min(window.innerWidth - barW - 8, sel.anchorX - barW / 2));
   let top = sel.anchorY + 2;
-  if (top + 40 > window.innerHeight - 10) {
-    top = Math.max(46, sel.anchorY - 56);
+  if (top + 42 > window.innerHeight - 10) {
+    top = Math.max(46, sel.anchorY - 58);
   }
   selectionBar.style.left = `${Math.round(left)}px`;
   selectionBar.style.top = `${Math.round(top)}px`;
-  selBtnQuote.classList.toggle('hidden', !canUpdateContext);
-  selectionBar.classList.remove('hidden');
 }
 
 function positionFloatingBox(el: HTMLElement, anchorX: number, anchorY: number, maxW: number, approxH: number): void {
@@ -1505,6 +1802,23 @@ function positionFloatingBox(el: HTMLElement, anchorX: number, anchorY: number, 
   if (top + approxH > window.innerHeight - 10) {
     top = Math.max(46, anchorY - approxH - 28);
   }
+  el.style.left = `${Math.round(left)}px`;
+  el.style.top = `${Math.round(top)}px`;
+}
+
+function reclampFloatingBox(el: HTMLElement): void {
+  if (el.classList.contains('hidden')) return;
+  const rect = el.getBoundingClientRect();
+  let left = rect.left;
+  let top = rect.top;
+  if (rect.bottom > window.innerHeight - 8) {
+    top = Math.max(42, window.innerHeight - rect.height - 8);
+  }
+  if (rect.right > window.innerWidth - 8) {
+    left = Math.max(8, window.innerWidth - rect.width - 8);
+  }
+  if (left < 8) left = 8;
+  if (top < 42) top = 42;
   el.style.left = `${Math.round(left)}px`;
   el.style.top = `${Math.round(top)}px`;
 }
@@ -1527,6 +1841,30 @@ function closeAskAiPopover(): void {
   askAiPopover.classList.add('hidden');
 }
 
+async function syncStagedContextsToHost(): Promise<void> {
+  if (!canUpdateContext) return;
+  try {
+    await app.updateModelContext({
+      content: stagedContextBlocks.map(
+        (b) =>
+          ({
+            type: 'text',
+            text: b.text,
+            _meta: { 'com.google.antigravity/ui': { label: b.label } },
+          }) as unknown as { type: 'text'; text: string },
+      ),
+    });
+  } catch {
+    // ignore
+  }
+}
+
+async function removeStagedContextById(id: string): Promise<void> {
+  stagedContextBlocks = stagedContextBlocks.filter((b) => b.id !== id);
+  updateStagedContextIndicators();
+  await syncStagedContextsToHost();
+}
+
 function updateStagedContextIndicators(): void {
   const count = stagedContextBlocks.length;
   btnRibbonStaged.classList.toggle('hidden', count === 0 || !canUpdateContext);
@@ -1534,8 +1872,16 @@ function updateStagedContextIndicators(): void {
     btnRibbonStaged.textContent = `📎 已引用 ${count} 段 ✕`;
   }
   askAiStagedRow.classList.toggle('hidden', count === 0 || !canUpdateContext);
+  askAiStagedChips.innerHTML = '';
   if (count > 0) {
-    askAiStagedText.textContent = `当前聊天输入框已挂载 ${count} 段文献摘录（继续点击“加入输入框上下文”会累计叠加）`;
+    askAiStagedText.textContent = `聊天输入框已挂载 ${count} 段文献摘录`;
+    for (const block of stagedContextBlocks) {
+      const chip = document.createElement('span');
+      chip.className = 'staged-chip';
+      chip.innerHTML = `<span title="${escapeHtml(block.label)}">${escapeHtml(block.label)}</span><button type="button" title="移除这段引用">✕</button>`;
+      chip.querySelector('button')?.addEventListener('click', () => void removeStagedContextById(block.id));
+      askAiStagedChips.appendChild(chip);
+    }
   }
 }
 
@@ -1543,12 +1889,8 @@ async function clearStagedContexts(): Promise<void> {
   stagedContextBlocks = [];
   updateStagedContextIndicators();
   if (canUpdateContext) {
-    try {
-      await app.updateModelContext({ content: [] });
-      showToast('已清空聊天输入框中挂载的文献引用');
-    } catch {
-      // ignore
-    }
+    await syncStagedContextsToHost();
+    showToast('已清空聊天输入框中挂载的文献引用');
   }
 }
 
@@ -1619,7 +1961,8 @@ function openAskAiPopover(state?: ActiveSelectionState): void {
   updateStagedContextIndicators();
 
   askAiPopover.classList.remove('hidden');
-  positionFloatingBox(askAiPopover, target.anchorX, target.anchorY, 440, 320);
+  positionFloatingBox(askAiPopover, target.anchorX, target.anchorY, 445, 340);
+  window.requestAnimationFrame(() => reclampFloatingBox(askAiPopover));
   askAiInput.focus();
 }
 
@@ -1638,7 +1981,8 @@ function showSelectionPopover(state: ActiveSelectionState, runTranslate: boolean
 
   const previewText = state.cleanedText.replace(/\s+/g, ' ');
   popSourcePreview.textContent =
-    previewText.length > 56 ? `${previewText.slice(0, 56)}…` : previewText;
+    previewText.length > 52 ? `${previewText.slice(0, 52)}…` : previewText;
+  popSourceLen.textContent = `${state.cleanedText.length}字`;
   popSourceFull.textContent = state.cleanedText;
   popSourceDetails.open = false;
   popPageBadge.textContent = `P.${state.pageNum}`;
@@ -1716,7 +2060,8 @@ async function executePopoverTranslate(bypassCache: boolean): Promise<void> {
     activeSelection.targetLang = res.targetLang;
 
     const preview = res.cleanedText.replace(/\s+/g, ' ');
-    popSourcePreview.textContent = preview.length > 56 ? `${preview.slice(0, 56)}…` : preview;
+    popSourcePreview.textContent = preview.length > 52 ? `${preview.slice(0, 52)}…` : preview;
+    popSourceLen.textContent = `${res.cleanedText.length}字`;
     popSourceFull.textContent = res.cleanedText;
 
     popLoading.classList.add('hidden');
@@ -1726,6 +2071,7 @@ async function executePopoverTranslate(bypassCache: boolean): Promise<void> {
     const speedPart = res.cached ? '缓存秒出' : `${res.durationMs}ms`;
     const fbPart = res.fallbackNote ? ` · ${res.fallbackNote}` : '';
     popMetaLine.textContent = `${engineDisplayName(res.engineUsed)} · ${speedPart}${fbPart}`;
+    window.requestAnimationFrame(() => reclampFloatingBox(translatePopover));
 
     // Push into transient session history
     sessionHistory.unshift({
@@ -1937,12 +2283,27 @@ function renderHighlightsTab(): void {
 
   if (highlights.length === 0 && sessionHistory.length === 0) {
     highlightsList.innerHTML =
-      '<div class="empty-state">用鼠标在 PDF 上拖选任意英文段落即可即时翻译。<br/>点击浮窗中的「高亮保存」或「存 Zotero」后，双语笔记会固定显示在这里。</div>';
+      '<div class="empty-state">用鼠标在 PDF 上拖选任意英文段落即可即时翻译或提问。<br/>点击浮窗中的「高亮保存」或「存 Zotero」后，双语笔记会固定显示在这里。</div>';
     return;
   }
 
-  if (highlights.length > 0) {
-    const sorted = [...highlights].sort((a, b) => a.pageNum - b.pageNum || b.updatedAt - a.updatedAt);
+  const filterQ = hlFilterText.trim().toLowerCase();
+  const filteredHighlights = highlights.filter((h) => {
+    if (hlFilterColor !== 'all' && h.color !== hlFilterColor) return false;
+    if (!filterQ) return true;
+    const hay = `${h.cleanedText || h.originalText}\n${h.translatedText}\n${h.comment || ''}`.toLowerCase();
+    return hay.includes(filterQ);
+  });
+
+  if (highlights.length > 0 && filteredHighlights.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = '当前筛选条件下暂无匹配的高亮译文。';
+    highlightsList.appendChild(empty);
+  }
+
+  if (filteredHighlights.length > 0) {
+    const sorted = [...filteredHighlights].sort((a, b) => a.pageNum - b.pageNum || b.updatedAt - a.updatedAt);
     for (const h of sorted) {
       const card = document.createElement('div');
       card.className = 'hl-card';
@@ -1951,23 +2312,28 @@ function renderHighlightsTab(): void {
       card.innerHTML = `
         <div class="hl-card-head">
           <span class="hl-card-page" title="点击跳转到 PDF 第 ${h.pageNum} 页">P.${h.pageNum}</span>
-          <span>${escapeHtml(engineDisplayName(h.engine))} ${h.syncedToZotero ? '<span class="synced-tag">✓ 已同步 Zotero</span>' : ''}</span>
+          <span>${escapeHtml(engineDisplayName(h.engine))} ${h.syncedToZotero ? '<span class="synced-tag">✓ 已同步</span>' : ''}</span>
         </div>
         <div class="hl-card-orig">${escapeHtml(h.cleanedText || h.originalText)}</div>
         <div class="hl-card-trans">${escapeHtml(h.translatedText)}</div>
         ${h.comment ? `<div class="hl-card-comment">批注：${escapeHtml(h.comment)}</div>` : ''}
         <div class="hl-card-actions">
           <button class="mini-btn act-jump">定位</button>
+          <button class="mini-btn act-edit">编辑</button>
           <button class="mini-btn act-copy">复制</button>
-          ${currentZoteroItem ? `<button class="mini-btn act-zotero">${h.syncedToZotero ? '重新同步' : '↑ Zotero'}</button>` : ''}
-          <button class="mini-btn act-ai">✨ 问 AI</button>
-          <button class="mini-btn act-del" style="margin-left:auto;color:var(--danger)">删除</button>
+          ${currentZoteroItem ? `<button class="mini-btn act-zotero">${h.syncedToZotero ? '重同步' : '↑ Zotero'}</button>` : ''}
+          <button class="mini-btn mini-btn-ai act-ai">✨ 问 AI</button>
+          <button class="mini-btn mini-btn-danger act-del" style="margin-left:auto">删除</button>
         </div>
       `;
 
       const jumpFn = () => scrollToPage(h.pageNum, h.id);
       card.querySelector('.hl-card-page')?.addEventListener('click', jumpFn);
       card.querySelector('.act-jump')?.addEventListener('click', jumpFn);
+      card.querySelector('.act-edit')?.addEventListener('click', (ev) => {
+        const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+        openHighlightInPopover(h, Math.min(rect.left, window.innerWidth - 240), Math.max(80, rect.top));
+      });
       card.querySelector('.act-copy')?.addEventListener('click', () => {
         void copyText(`> ${h.cleanedText}\n\n${h.translatedText}${h.comment ? `\n\n批注：${h.comment}` : ''}`, '已复制双语对照');
       });
@@ -2007,27 +2373,56 @@ function renderHighlightsTab(): void {
     }
   }
 
-  if (sessionHistory.length > 0) {
-    const title = document.createElement('div');
-    title.className = 'section-mini-head';
-    title.style.marginTop = '8px';
-    title.innerHTML = `<span>本次划词历史（${sessionHistory.length}）</span>`;
-    highlightsList.appendChild(title);
+  if (sessionHistory.length > 0 && hlFilterColor === 'all') {
+    const filteredHist = filterQ
+      ? sessionHistory.filter((it) =>
+          `${it.cleanedText}\n${it.translatedText}`.toLowerCase().includes(filterQ),
+        )
+      : sessionHistory;
+    if (filteredHist.length > 0) {
+      const title = document.createElement('div');
+      title.className = 'section-mini-head';
+      title.style.marginTop = '8px';
+      title.innerHTML = `<span>本次划词历史（${filteredHist.length}）</span>`;
+      highlightsList.appendChild(title);
 
-    for (const item of sessionHistory.slice(0, 10)) {
-      const card = document.createElement('div');
-      card.className = 'hl-card';
-      card.style.borderLeftColor = 'var(--border-secondary)';
-      card.innerHTML = `
-        <div class="hl-card-head">
-          <span class="hl-card-page">P.${item.pageNum}</span>
-          <span>${escapeHtml(engineDisplayName(item.engine))}</span>
-        </div>
-        <div class="hl-card-orig">${escapeHtml(item.cleanedText)}</div>
-        <div class="hl-card-trans">${escapeHtml(item.translatedText)}</div>
-      `;
-      card.querySelector('.hl-card-page')?.addEventListener('click', () => scrollToPage(item.pageNum));
-      highlightsList.appendChild(card);
+      for (const item of filteredHist.slice(0, 12)) {
+        const card = document.createElement('div');
+        card.className = 'hl-card';
+        card.style.borderLeftColor = 'var(--border-secondary)';
+        card.innerHTML = `
+          <div class="hl-card-head">
+            <span class="hl-card-page">P.${item.pageNum}</span>
+            <span>${escapeHtml(engineDisplayName(item.engine))}</span>
+          </div>
+          <div class="hl-card-orig">${escapeHtml(item.cleanedText)}</div>
+          <div class="hl-card-trans">${escapeHtml(item.translatedText)}</div>
+          <div class="hl-card-actions">
+            <button class="mini-btn act-hist-copy">复制</button>
+            <button class="mini-btn mini-btn-ai act-hist-ai">✨ 问 AI</button>
+          </div>
+        `;
+        card.querySelector('.hl-card-page')?.addEventListener('click', () => scrollToPage(item.pageNum));
+        card.querySelector('.act-hist-copy')?.addEventListener('click', () => {
+          void copyText(item.translatedText, '已复制译文');
+        });
+        card.querySelector('.act-hist-ai')?.addEventListener('click', (ev) => {
+          const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+          openAskAiPopover({
+            pageNum: item.pageNum,
+            originalText: item.originalText,
+            cleanedText: item.cleanedText,
+            translatedText: item.translatedText,
+            engine: item.engine,
+            targetLang: item.targetLang,
+            rects: [],
+            pdfRects: [],
+            anchorX: rect.left,
+            anchorY: rect.top - 12,
+          });
+        });
+        highlightsList.appendChild(card);
+      }
     }
   }
 }
@@ -2053,7 +2448,7 @@ function renderZoteroDetailTab(): void {
     <div class="z-meta-title">${escapeHtml(it.title)}</div>
     <div class="z-meta-row"><strong>作者：</strong>${escapeHtml(it.authors.join(', ') || '—')}</div>
     <div class="z-meta-row"><strong>期刊/年份：</strong>${escapeHtml([it.publication || '—', it.year || 'n.d.'].join(' · '))}</div>
-    ${it.doi ? `<div class="z-meta-row"><strong>DOI：</strong><code>${escapeHtml(it.doi)}</code></div>` : ''}
+    ${it.doi ? `<div class="z-meta-row"><strong>DOI：</strong><code class="doi-copy-chip" title="点击复制 DOI">${escapeHtml(it.doi)}</code></div>` : ''}
     <div class="z-meta-row"><strong>Zotero Key：</strong><code>${escapeHtml(it.key)}</code>${it.collectionNames.length ? ` · 文集：${escapeHtml(it.collectionNames.join(' / '))}` : ''}</div>
     ${it.tags.length ? `<div class="z-meta-row"><strong>标签：</strong>${it.tags.map((t) => `#${escapeHtml(t)}`).join(' ')}</div>` : ''}
     <div class="z-meta-actions">
@@ -2066,6 +2461,7 @@ function renderZoteroDetailTab(): void {
     </div>
   `;
 
+  metaBox.querySelector('.doi-copy-chip')?.addEventListener('click', () => void copyText(it.doi, '已复制 DOI'));
   metaBox.querySelector('.act-open-desk')?.addEventListener('click', () => {
     void callToolJson('reader_zotero_open_desktop', {
       itemKey: it.key,
@@ -2263,11 +2659,34 @@ async function saveSettingsFromModal(closeAfter = true): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// File Picker & Drag-and-Drop PDF Upload
+// File Picker, Web File Input, Path Paste & Global Drag-and-Drop PDF Import
 // ---------------------------------------------------------------------------
 async function pickLocalPdfs(): Promise<void> {
+  if (pickingInFlight) {
+    showToast('系统文件选择窗口已打开，请在桌面任务栏查看，或点击「打开 ▾ → 网页文件选择器」', 3500);
+    return;
+  }
+  pickingInFlight = true;
+  openMenu.classList.add('hidden');
+  btnOpenPdf.classList.add('active');
   try {
-    const res = await callToolJson<{ paths: string[]; skipped?: string[] }>('reader_pick_pdf');
+    const res = await callToolJson<{
+      paths: string[];
+      skipped?: string[];
+      cancelled?: boolean;
+      error?: string | null;
+    }>('reader_pick_pdf');
+
+    if (res.error) {
+      showToast(`系统选择器不可用（${res.error}），已切换为网页文件选择器`, 4000);
+      triggerWebFileInput();
+      return;
+    }
+
+    if (res.skipped && res.skipped.length > 0) {
+      showToast(`部分文件已跳过：${res.skipped[0]}`, 4200);
+    }
+
     if (res.paths && res.paths.length > 0) {
       for (const p of res.paths.slice(1)) {
         upsertTab(p, p.split(/[\\/]/).pop() || 'PDF', false, 0);
@@ -2275,47 +2694,139 @@ async function pickLocalPdfs(): Promise<void> {
       await openPdf({ path: res.paths[0] });
     }
   } catch (err) {
-    showToast(`打开文件选择器失败：${err instanceof Error ? err.message : String(err)}`);
+    showToast(`打开系统文件选择器失败，已切换网页导入：${err instanceof Error ? err.message : String(err)}`, 4200);
+    triggerWebFileInput();
+  } finally {
+    pickingInFlight = false;
+    btnOpenPdf.classList.remove('active');
   }
 }
 
-async function uploadDroppedPdfs(files: FileList): Promise<void> {
-  const pdfs = Array.from(files).filter((f) => f.name.toLowerCase().endsWith('.pdf'));
+function triggerWebFileInput(): void {
+  openMenu.classList.add('hidden');
+  hiddenFileInput.value = '';
+  hiddenFileInput.click();
+}
+
+function extractPathsFromText(raw: string): string[] {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'));
+  const results: string[] = [];
+  for (let line of lines) {
+    if (
+      (line.startsWith('"') && line.endsWith('"')) ||
+      (line.startsWith("'") && line.endsWith("'"))
+    ) {
+      line = line.slice(1, -1).trim();
+    }
+    if (line.toLowerCase().endsWith('.pdf')) {
+      results.push(line);
+    }
+  }
+  return results;
+}
+
+async function openPastedPaths(raw: string): Promise<boolean> {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const candidates = extractPathsFromText(trimmed);
+  const pathsToOpen = candidates.length > 0 ? candidates : [trimmed];
+  openMenu.classList.add('hidden');
+  for (const p of pathsToOpen.slice(1)) {
+    upsertTab(p, p.split(/[\\/]/).pop() || 'PDF', false, 0);
+  }
+  await openPdf({ path: pathsToOpen[0] });
+  return true;
+}
+
+async function importLocalFiles(files: FileList | File[]): Promise<void> {
+  const pdfs = Array.from(files).filter(
+    (f) => f.name.toLowerCase().endsWith('.pdf') || f.type === 'application/pdf',
+  );
   if (pdfs.length === 0) {
-    showToast('请拖入 .pdf 格式的文献文件');
+    showToast('请选择或拖入 .pdf 格式的文献文件');
     return;
   }
 
-  const uploadedPaths: string[] = [];
-  const CHUNK_SIZE = 420 * 1024;
+  // Fast-path: if Electron webview exposes real local file.path, open directly with zero upload!
+  const directPaths: string[] = [];
+  const uploadQueue: File[] = [];
   for (const file of pdfs) {
-    showToast(`正在导入 ${file.name}…`, 5000);
-    const buf = new Uint8Array(await file.arrayBuffer());
-    const totalChunks = Math.max(1, Math.ceil(buf.length / CHUNK_SIZE));
-    let uploadId: string | undefined;
-    for (let i = 0; i < totalChunks; i++) {
-      const slice = buf.subarray(i * CHUNK_SIZE, Math.min(buf.length, (i + 1) * CHUNK_SIZE));
-      const res = await callToolJson<{ done: boolean; uploadId: string; path?: string }>(
-        'reader_upload_pdf',
-        {
-          uploadId,
-          fileName: file.name,
-          chunkBase64: uint8ArrayToBase64(slice),
-          chunkIndex: i,
-          totalChunks,
-        },
-      );
-      uploadId = res.uploadId;
-      if (res.done && res.path) uploadedPaths.push(res.path);
+    const nativePath = (file as File & { path?: string }).path;
+    if (typeof nativePath === 'string' && nativePath.trim().toLowerCase().endsWith('.pdf')) {
+      directPaths.push(nativePath.trim());
+    } else {
+      uploadQueue.push(file);
     }
   }
 
-  if (uploadedPaths.length > 0) {
-    for (const p of uploadedPaths.slice(1)) {
+  const resolvedPaths: string[] = [...directPaths];
+  const hadDocBefore = Boolean(currentDoc);
+
+  if (uploadQueue.length > 0) {
+    welcomeView.classList.add('hidden');
+    pagesContainer.classList.add('hidden');
+    loadingView.classList.remove('hidden');
+
+    const CHUNK_SIZE = 420 * 1024;
+    try {
+      for (const [fileIdx, file] of uploadQueue.entries()) {
+        const labelPrefix = uploadQueue.length > 1 ? `[${fileIdx + 1}/${uploadQueue.length}] ` : '';
+        setLoadingProgress(`${labelPrefix}正在读取 ${file.name}…`, 5);
+        const buf = new Uint8Array(await file.arrayBuffer());
+        if (buf.length === 0) {
+          throw new Error(`文件为空：${file.name}`);
+        }
+        const totalChunks = Math.max(1, Math.ceil(buf.length / CHUNK_SIZE));
+        let uploadId: string | undefined;
+        for (let i = 0; i < totalChunks; i++) {
+          const pct = Math.min(99, Math.round(((i + 0.5) / totalChunks) * 100));
+          setLoadingProgress(`${labelPrefix}正在导入 ${file.name}… ${pct}%`, pct);
+          const slice = buf.subarray(i * CHUNK_SIZE, Math.min(buf.length, (i + 1) * CHUNK_SIZE));
+          const res = await callToolJson<{ done: boolean; uploadId: string; path?: string }>(
+            'reader_upload_pdf',
+            {
+              uploadId,
+              fileName: file.name,
+              chunkBase64: uint8ArrayToBase64(slice),
+              chunkIndex: i,
+              totalChunks,
+            },
+          );
+          uploadId = res.uploadId;
+          if (res.done && res.path) resolvedPaths.push(res.path);
+        }
+      }
+    } catch (err) {
+      loadingView.classList.add('hidden');
+      if (hadDocBefore) {
+        pagesContainer.classList.remove('hidden');
+      } else {
+        showWelcomeView();
+      }
+      showToast(`导入 PDF 失败：${err instanceof Error ? err.message : String(err)}`, 4500);
+      return;
+    }
+  }
+
+  if (resolvedPaths.length > 0) {
+    for (const p of resolvedPaths.slice(1)) {
       upsertTab(p, p.split(/[\\/]/).pop() || 'PDF', false, 0);
     }
-    await openPdf({ path: uploadedPaths[0] });
+    await openPdf({ path: resolvedPaths[0] });
+  } else {
+    loadingView.classList.add('hidden');
+    if (hadDocBefore) pagesContainer.classList.remove('hidden');
+    else showWelcomeView();
   }
+}
+
+function hasExternalDragFiles(dt: DataTransfer | null): boolean {
+  if (!dt) return false;
+  const types = Array.from(dt.types || []);
+  return types.includes('Files') || types.includes('text/uri-list');
 }
 
 // ---------------------------------------------------------------------------
@@ -2324,17 +2835,62 @@ async function uploadDroppedPdfs(files: FileList): Promise<void> {
 function bindEvents(): void {
   btnZoteroDrawer.addEventListener('click', () => toggleZoteroDrawer());
   btnZoteroClose.addEventListener('click', () => toggleZoteroDrawer(false));
+  drawerBackdrop.addEventListener('click', () => toggleZoteroDrawer(false));
   btnZoteroRefresh.addEventListener('click', () => void refreshZoteroLibrary(true));
   btnWelcomeZotero.addEventListener('click', () => toggleZoteroDrawer(true));
   btnWelcomeSeeAll.addEventListener('click', () => toggleZoteroDrawer(true));
 
+  // Local / Desktop PDF Import bindings
   btnOpenPdf.addEventListener('click', () => void pickLocalPdfs());
   btnWelcomeOpen.addEventListener('click', () => void pickLocalPdfs());
+  btnWelcomeWebOpen.addEventListener('click', () => triggerWebFileInput());
   btnTabAdd.addEventListener('click', () => void pickLocalPdfs());
   btnTabsCloseAll.addEventListener('click', () => void closeAllTabs());
 
+  btnOpenMenu.addEventListener('click', (e) => {
+    e.stopPropagation();
+    recentMenu.classList.add('hidden');
+    const opening = openMenu.classList.contains('hidden');
+    if (opening) {
+      renderOpenMenuLocalList();
+      void refreshContextAndLocalDocs(true);
+    }
+    openMenu.classList.toggle('hidden', !opening);
+  });
+  menuActNativePick.addEventListener('click', () => void pickLocalPdfs());
+  menuActWebPick.addEventListener('click', () => triggerWebFileInput());
+  menuRefreshLocal.addEventListener('click', () => void refreshContextAndLocalDocs(false));
+  btnWelcomeRefreshLocal.addEventListener('click', () => void refreshContextAndLocalDocs(false));
+
+  menuPathGo.addEventListener('click', async () => {
+    if (await openPastedPaths(menuPathInput.value)) menuPathInput.value = '';
+  });
+  menuPathInput.addEventListener('keydown', async (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (await openPastedPaths(menuPathInput.value)) menuPathInput.value = '';
+    }
+  });
+  btnWelcomePathOpen.addEventListener('click', async () => {
+    if (await openPastedPaths(welcomePathInput.value)) welcomePathInput.value = '';
+  });
+  welcomePathInput.addEventListener('keydown', async (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (await openPastedPaths(welcomePathInput.value)) welcomePathInput.value = '';
+    }
+  });
+  document.querySelector('.dropzone-hint')?.addEventListener('click', () => triggerWebFileInput());
+
+  hiddenFileInput.addEventListener('change', () => {
+    if (hiddenFileInput.files?.length) {
+      void importLocalFiles(hiddenFileInput.files);
+    }
+  });
+
   btnRecent.addEventListener('click', (e) => {
     e.stopPropagation();
+    openMenu.classList.add('hidden');
     const opening = recentMenu.classList.contains('hidden');
     if (opening) renderRecentDropdown();
     recentMenu.classList.toggle('hidden', !opening);
@@ -2351,8 +2907,12 @@ function bindEvents(): void {
   });
 
   const applyZoom = (next: number) => {
+    const prevScrollRange = Math.max(1, viewport.scrollHeight - viewport.clientHeight);
+    const ratio = viewport.scrollTop / prevScrollRange;
     zoomFactor = Math.max(0.5, Math.min(2.6, Number(next.toFixed(2))));
     applyPageDimensions();
+    const nextScrollRange = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    viewport.scrollTop = Math.round(ratio * nextScrollRange);
     if (pages[currentPageNum - 1]) void renderPage(pages[currentPageNum - 1]);
     if (pages[currentPageNum]) void renderPage(pages[currentPageNum]);
     if (pages[currentPageNum - 2]) void renderPage(pages[currentPageNum - 2]);
@@ -2360,6 +2920,41 @@ function bindEvents(): void {
   btnZoomOut.addEventListener('click', () => applyZoom(zoomFactor - 0.15));
   btnZoomIn.addEventListener('click', () => applyZoom(zoomFactor + 0.15));
   btnZoomFit.addEventListener('click', () => applyZoom(1.0));
+
+  // Smooth Ctrl+Wheel zoom inside PDF viewport
+  viewport.addEventListener(
+    'wheel',
+    (e) => {
+      if (!currentDoc || (!e.ctrlKey && !e.metaKey)) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.1 : -0.1;
+      applyZoom(zoomFactor + delta);
+    },
+    { passive: false },
+  );
+
+  // Reading Paper Theme toggle (Original -> Warm Sepia -> Dark Night)
+  btnReadingTheme.addEventListener('click', async () => {
+    const order: ReadingTheme[] = ['original', 'sepia', 'dark'];
+    const curr = settings.readingTheme || 'original';
+    const next = order[(order.indexOf(curr) + 1) % order.length];
+    settings.readingTheme = next;
+    applyReadingTheme(next);
+    const labels: Record<ReadingTheme, string> = {
+      original: '已切换为「原色纸白」阅读模式',
+      sepia: '已切换为「温暖护眼」米黄纸张模式',
+      dark: '已切换为「暗色夜读」护眼反色模式',
+    };
+    showToast(labels[next]);
+    try {
+      const res = await callToolJson<{ settings: PublicTranslatorSettings }>('reader_save_settings', {
+        readingTheme: next,
+      });
+      settings = res.settings;
+    } catch {
+      // ignore persistence hiccup
+    }
+  });
 
   btnAutoMode.addEventListener('click', async () => {
     const nextMode = settings.selectActionMode === 'auto_translate' ? 'menu' : 'auto_translate';
@@ -2398,6 +2993,12 @@ function bindEvents(): void {
   });
 
   // Ribbon quick actions
+  ribbonZoteroTag.addEventListener('click', () => {
+    if (currentZoteroItem) openInspectorTab('zotero');
+  });
+  ribbonTitle.addEventListener('click', () => {
+    if (currentZoteroItem) openInspectorTab('zotero');
+  });
   btnRibbonZoteroOpen.addEventListener('click', () => {
     if (!currentZoteroItem) return;
     void callToolJson('reader_zotero_open_desktop', {
@@ -2409,23 +3010,57 @@ function bindEvents(): void {
       .catch((e) => showToast(e instanceof Error ? e.message : String(e)));
   });
   btnRibbonSync.addEventListener('click', () => void syncHighlightsToZotero());
-  btnRibbonSearch.addEventListener('click', () => {
-    openInspectorTab('outline');
-    pdfSearchInput.focus();
-  });
+  btnRibbonSearch.addEventListener('click', () => openQuickFindBar());
   btnRibbonClose.addEventListener('click', () => {
     if (currentDoc) void closeTab(currentDoc.sourcePath);
   });
 
-  // Zotero drawer search & filters
+  // Floating Quick Find Bar events
+  findBarInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void runQuickFind(e.shiftKey ? -1 : 1);
+    } else if (e.key === 'Escape') {
+      closeQuickFindBar();
+    }
+  });
+  findBarPrev.addEventListener('click', () => void runQuickFind(-1));
+  findBarNext.addEventListener('click', () => void runQuickFind(1));
+  findBarAll.addEventListener('click', () => {
+    const q = findBarInput.value.trim();
+    openInspectorTab('outline');
+    pdfSearchInput.value = q;
+    if (q) void runPdfFullTextSearch();
+    else pdfSearchInput.focus();
+  });
+  findBarClose.addEventListener('click', closeQuickFindBar);
+
+  // Zotero drawer search, sort & filters
   zoteroSearchInput.addEventListener('input', () => {
     if (zoteroSearchTimer !== null) window.clearTimeout(zoteroSearchTimer);
     zoteroSearchTimer = window.setTimeout(() => void refreshZoteroLibrary(), 180);
   });
   zoteroPdfOnly.addEventListener('change', () => void refreshZoteroLibrary());
+  zoteroSortSelect.addEventListener('change', () => {
+    zoteroSortMode = zoteroSortSelect.value as 'recent' | 'year' | 'title';
+    renderZoteroDrawer();
+  });
   btnToggleCols.addEventListener('click', () => {
     colsCollapsed = !colsCollapsed;
     renderZoteroDrawer();
+  });
+
+  // Highlights filter bar
+  hlFilterInput.addEventListener('input', () => {
+    hlFilterText = hlFilterInput.value;
+    renderHighlightsTab();
+  });
+  hlFilterColors.querySelectorAll<HTMLButtonElement>('.filter-dot').forEach((dot) => {
+    dot.addEventListener('click', () => {
+      hlFilterColor = (dot.dataset.filterColor || 'all') as 'all' | HighlightColor;
+      hlFilterColors.querySelectorAll('.filter-dot').forEach((d) => d.classList.toggle('active', d === dot));
+      renderHighlightsTab();
+    });
   });
 
   // PDF text search
@@ -2528,7 +3163,8 @@ function bindEvents(): void {
     }, 30);
   });
 
-  // Floating Selection Choice Bar buttons
+  // Floating Selection Choice Bar buttons (prevent mousedown from clearing PDF blue selection)
+  selectionBar.addEventListener('mousedown', (e) => e.preventDefault());
   selBtnTranslate.addEventListener('click', (e) => {
     e.stopPropagation();
     if (activeSelection) {
@@ -2546,14 +3182,26 @@ function bindEvents(): void {
     hideSelectionBar();
     void stageSelectionIntoChatContext(undefined, false);
   });
+  selBtnCopy.addEventListener('click', (e) => {
+    e.stopPropagation();
+    hideSelectionBar();
+    if (activeSelection) {
+      const cleaned = activeSelection.cleanedText || quickCleanPdfText(activeSelection.originalText);
+      void copyText(cleaned, '已复制修复断行后的原文');
+    }
+  });
 
-  // Ask-AI Popover events
+  // Ask-AI Popover events (single click fills, double click sends immediately!)
   askAiClose.addEventListener('click', closeAskAiPopover);
   askAiClearStaged.addEventListener('click', () => void clearStagedContexts());
   askAiPopover.querySelectorAll<HTMLButtonElement>('.ask-chip').forEach((chip) => {
     chip.addEventListener('click', () => {
       askAiInput.value = chip.dataset.q || '';
       askAiInput.focus();
+    });
+    chip.addEventListener('dblclick', () => {
+      askAiInput.value = chip.dataset.q || '';
+      void sendAskAiQuestion();
     });
   });
   askAiInput.addEventListener('keydown', (e) => {
@@ -2580,6 +3228,7 @@ function bindEvents(): void {
     const target = e.target as HTMLElement | null;
     if (!target?.closest('.dropdown-wrap')) {
       recentMenu.classList.add('hidden');
+      openMenu.classList.add('hidden');
     }
     if (!target?.closest('#selection-bar')) {
       hideSelectionBar();
@@ -2615,6 +3264,10 @@ function bindEvents(): void {
     popPin.classList.toggle('pinned', popoverPinned);
   });
   popClose.addEventListener('click', () => closeTranslatePopover(true));
+  popBtnCopyOrig.addEventListener('click', () => {
+    const orig = activeSelection?.cleanedText || popSourceFull.textContent?.trim() || '';
+    if (orig) void copyText(orig, '已复制清洗后的原文');
+  });
 
   translatePopover.querySelectorAll<HTMLButtonElement>('.color-dot').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2748,58 +3401,187 @@ function bindEvents(): void {
     }
   });
 
-  // Drag & Drop PDF onto viewport
+  // Global Full-App Drag & Drop PDF (supports Files, Electron file.path, text/uri-list & local path text)
   let dragDepth = 0;
-  viewport.addEventListener('dragenter', (e) => {
+  window.addEventListener('dragenter', (e) => {
+    if (!hasExternalDragFiles(e.dataTransfer)) return;
     e.preventDefault();
     dragDepth++;
     dropOverlay.classList.remove('hidden');
   });
-  viewport.addEventListener('dragover', (e) => {
+  window.addEventListener('dragover', (e) => {
+    if (!hasExternalDragFiles(e.dataTransfer)) return;
     e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
   });
-  viewport.addEventListener('dragleave', () => {
+  window.addEventListener('dragleave', (e) => {
+    if (dragDepth === 0) return;
+    // Reset if leaving the browser window
+    if (e.relatedTarget === null) {
+      dragDepth = 0;
+      dropOverlay.classList.add('hidden');
+      return;
+    }
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) dropOverlay.classList.add('hidden');
   });
-  viewport.addEventListener('drop', (e) => {
-    e.preventDefault();
+  window.addEventListener('drop', (e) => {
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    const hasFiles = dt.files && dt.files.length > 0;
+    const uriText = dt.getData('text/uri-list') || '';
+    const plainText = dt.getData('text/plain') || '';
+    const extractedPaths = extractPathsFromText(uriText || plainText);
+
+    if (hasFiles || extractedPaths.length > 0 || dragDepth > 0) {
+      e.preventDefault();
+    }
     dragDepth = 0;
     dropOverlay.classList.add('hidden');
-    if (e.dataTransfer?.files?.length) {
-      void uploadDroppedPdfs(e.dataTransfer.files);
+
+    if (hasFiles) {
+      void importLocalFiles(dt.files);
+    } else if (extractedPaths.length > 0) {
+      void openPastedPaths(extractedPaths.join('\n'));
+    }
+  });
+
+  // Paste local PDF path directly on Welcome screen (Ctrl+V)
+  window.addEventListener('paste', (e) => {
+    if (currentDoc) return;
+    const active = document.activeElement;
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || (active as HTMLElement).isContentEditable)) {
+      return;
+    }
+    const text = e.clipboardData?.getData('text/plain')?.trim();
+    if (text && extractPathsFromText(text).length > 0) {
+      e.preventDefault();
+      void openPastedPaths(text);
     }
   });
 
   // Keyboard shortcuts
   window.addEventListener('keydown', (e) => {
+    const target = e.target as HTMLElement | null;
+    const isTyping = Boolean(
+      target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable),
+    );
+
     if (e.key === 'Escape') {
       if (!settingsBackdrop.classList.contains('hidden')) {
         settingsBackdrop.classList.add('hidden');
+        return;
+      }
+      if (!findBar.classList.contains('hidden')) {
+        closeQuickFindBar();
+        return;
+      }
+      if (!zoteroDrawer.classList.contains('hidden')) {
+        toggleZoteroDrawer(false);
         return;
       }
       closeTranslatePopover(true);
       closeAskAiPopover();
       hideSelectionBar();
       recentMenu.classList.add('hidden');
+      openMenu.classList.add('hidden');
       return;
     }
+
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
       if (currentDoc) {
         e.preventDefault();
-        openInspectorTab('outline');
-        pdfSearchInput.focus();
-        pdfSearchInput.select();
+        openQuickFindBar();
       }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      void pickLocalPdfs();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'w') {
+      if (currentDoc) {
+        e.preventDefault();
+        void closeTab(currentDoc.sourcePath);
+      }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) {
+      if (currentDoc) {
+        e.preventDefault();
+        applyZoom(zoomFactor + 0.15);
+      }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === '-') {
+      if (currentDoc) {
+        e.preventDefault();
+        applyZoom(zoomFactor - 0.15);
+      }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === '0') {
+      if (currentDoc) {
+        e.preventDefault();
+        applyZoom(1.0);
+      }
+      return;
+    }
+
+    if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+
+    // Quick single-key shortcuts when floating Selection Choice Bar is open
+    if (!selectionBar.classList.contains('hidden') && activeSelection) {
+      const k = e.key.toLowerCase();
+      if (k === 't') {
+        e.preventDefault();
+        showSelectionPopover(activeSelection, true);
+        return;
+      }
+      if (k === 'a') {
+        e.preventDefault();
+        openAskAiPopover(activeSelection);
+        return;
+      }
+      if (k === 'q' && canUpdateContext) {
+        e.preventDefault();
+        hideSelectionBar();
+        void stageSelectionIntoChatContext(undefined, false);
+        return;
+      }
+      if (k === 'c') {
+        e.preventDefault();
+        hideSelectionBar();
+        const cleaned = activeSelection.cleanedText || quickCleanPdfText(activeSelection.originalText);
+        void copyText(cleaned, '已复制修复断行后的原文');
+        return;
+      }
+    }
+
+    // Global reader navigation shortcuts
+    if (e.key.toLowerCase() === 'z' && settingsBackdrop.classList.contains('hidden')) {
+      toggleZoteroDrawer();
+    } else if (e.key === '[' && currentDoc) {
+      scrollToPage(currentPageNum - 1);
+    } else if (e.key === ']' && currentDoc) {
+      scrollToPage(currentPageNum + 1);
     }
   });
 
-  // Responsive resize re-fit
+  // Responsive resize re-fit with scroll ratio preservation
   window.addEventListener('resize', () => {
     if (!currentDoc || pages.length === 0) return;
     if (resizeTimer !== null) window.clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(() => {
+      const prevRange = Math.max(1, viewport.scrollHeight - viewport.clientHeight);
+      const ratio = viewport.scrollTop / prevRange;
       applyPageDimensions();
+      viewport.scrollTop = Math.round(ratio * Math.max(0, viewport.scrollHeight - viewport.clientHeight));
       if (pages[currentPageNum - 1]) void renderPage(pages[currentPageNum - 1]);
     }, 180);
   });
@@ -2816,12 +3598,14 @@ function handleInitialPayload(data: {
   zoteroStatus?: ZoteroStatus;
   recentFiles?: RecentPdfEntry[];
   contextPdfs?: ContextPdfEntry[];
+  localPdfs?: LocalQuickPdfEntry[];
   settings?: PublicTranslatorSettings;
 }): void {
   if (data.settings) settings = data.settings;
   if (data.zoteroStatus) zoteroStatus = data.zoteroStatus;
   if (data.recentFiles) recentFiles = data.recentFiles;
   if (data.contextPdfs) contextPdfs = data.contextPdfs;
+  if (Array.isArray(data.localPdfs)) localPdfs = data.localPdfs;
   if (data.error) showToast(data.error, 4500);
 
   const list = data.initialPaths?.length
@@ -2891,10 +3675,12 @@ async function init(): Promise<void> {
     const ctxData = await callToolJson<{
       recentFiles: RecentPdfEntry[];
       contextPdfs: ContextPdfEntry[];
+      localPdfs?: LocalQuickPdfEntry[];
       zoteroStatus: ZoteroStatus;
     }>('reader_get_context_docs');
     recentFiles = ctxData.recentFiles;
     contextPdfs = ctxData.contextPdfs;
+    if (Array.isArray(ctxData.localPdfs)) localPdfs = ctxData.localPdfs;
     zoteroStatus = ctxData.zoteroStatus;
 
     updateTopbarAndRibbon();

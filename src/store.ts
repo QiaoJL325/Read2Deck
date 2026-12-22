@@ -2,11 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { detectSystemProxy } from './translator.js';
 import type {
   ContextPdfEntry,
   DocHighlightsFile,
+  LocalQuickPdfEntry,
   PdfHighlightNote,
   PublicTranslatorSettings,
   RecentPdfEntry,
@@ -18,6 +19,7 @@ export const MAX_PDF_BYTES = 150 * 1024 * 1024; // 150 MiB
 interface AppStateFile {
   activePath?: string;
   activeOpenedAt?: number;
+  lastPickerDir?: string;
   recentFiles: RecentPdfEntry[];
 }
 
@@ -27,6 +29,7 @@ export const DEFAULT_SETTINGS: TranslatorSettings = {
   selectActionMode: 'menu',
   autoTranslateOnSelect: false,
   cleanPdfLineBreaks: true,
+  readingTheme: 'original',
   proxyMode: 'auto',
   customProxyUrl: '',
   llmBaseUrl: 'https://api.deepseek.com/v1',
@@ -54,7 +57,8 @@ export function normalizeLocalPath(inputPath: string): string {
   let cleaned = inputPath.trim();
   if (
     (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
-    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+    (cleaned.startsWith("'") && cleaned.endsWith("'")) ||
+    (cleaned.startsWith('<') && cleaned.endsWith('>'))
   ) {
     cleaned = cleaned.slice(1, -1).trim();
   }
@@ -69,6 +73,8 @@ export function normalizeLocalPath(inputPath: string): string {
     } else if (process.platform !== 'win32' && !cleaned.startsWith('/')) {
       cleaned = '/' + cleaned;
     }
+  } else if (cleaned.startsWith('~/') || cleaned.startsWith('~\\')) {
+    cleaned = path.join(os.homedir(), cleaned.slice(2));
   }
   return path.resolve(cleaned);
 }
@@ -114,6 +120,20 @@ export function sanitizeSlug(name: string): string {
   const base = path.parse(name).name;
   const ascii = base.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '_').replace(/^_+|_+$/g, '');
   return (ascii || 'paper').slice(0, 48);
+}
+
+/**
+ * Keep uploaded PDF filenames human-readable and Zotero-matchable while removing OS-illegal characters.
+ */
+export function sanitizeReadableFileName(name: string): string {
+  const parsed = path.parse(path.basename(name));
+  const cleanedBase = parsed.name
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/, '');
+  const base = (cleanedBase || 'paper').slice(0, 110).trim() || 'paper';
+  return `${base}.pdf`;
 }
 
 function maskSecret(secret: string): string {
@@ -188,6 +208,7 @@ export class ReaderStore {
         return {
           activePath: parsed.activePath,
           activeOpenedAt: parsed.activeOpenedAt,
+          lastPickerDir: parsed.lastPickerDir,
           recentFiles: Array.isArray(parsed.recentFiles) ? parsed.recentFiles : [],
         };
       }
@@ -199,6 +220,29 @@ export class ReaderStore {
 
   private writeState(state: AppStateFile): void {
     fs.writeFileSync(this.statePath, JSON.stringify(state, null, 2), 'utf8');
+  }
+
+  getLastPickerDir(): string | undefined {
+    const st = this.readState();
+    if (st.lastPickerDir && fs.existsSync(st.lastPickerDir)) return st.lastPickerDir;
+    return undefined;
+  }
+
+  setLastPickerDir(dir: string): void {
+    if (!dir || !fs.existsSync(dir)) return;
+    const st = this.readState();
+    st.lastPickerDir = path.resolve(dir);
+    this.writeState(st);
+  }
+
+  removeRecentPdf(absPath: string): RecentPdfEntry[] {
+    const st = this.readState();
+    const key = process.platform === 'win32' ? path.resolve(absPath).toLowerCase() : path.resolve(absPath);
+    st.recentFiles = st.recentFiles.filter(
+      (r) => (process.platform === 'win32' ? r.path.toLowerCase() : r.path) !== key,
+    );
+    this.writeState(st);
+    return this.listRecentPdfs();
   }
 
   getActivePath(): string | undefined {
@@ -243,6 +287,7 @@ export class ReaderStore {
     };
     const recentFiles = [entry, ...filtered].slice(0, 30);
     this.writeState({
+      ...st,
       activePath: absPath,
       activeOpenedAt: entry.openedAt,
       recentFiles,
@@ -324,6 +369,47 @@ export class ReaderStore {
     }
 
     return out.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20);
+  }
+
+  discoverQuickLocalPdfs(limit = 16): LocalQuickPdfEntry[] {
+    if (process.env.ZOTERO_PDF_TRANSLATOR_DISABLE_DESKTOP_SCAN === '1') return [];
+    const dirs = resolveQuickScanDirs();
+    const out: LocalQuickPdfEntry[] = [];
+    const seen = new Set<string>();
+
+    for (const { dir, label } of dirs) {
+      try {
+        if (!fs.existsSync(dir)) continue;
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (!entry.isFile()) continue;
+          if (entry.name.startsWith('.') || !entry.name.toLowerCase().endsWith('.pdf')) continue;
+          const full = path.join(dir, entry.name);
+          const key = process.platform === 'win32' ? full.toLowerCase() : full;
+          if (seen.has(key)) continue;
+          try {
+            const st = fs.statSync(full);
+            if (!st.isFile() || st.size <= 0 || st.size > MAX_PDF_BYTES) continue;
+            seen.add(key);
+            const hl = this.loadHighlights(computeDocId(full));
+            out.push({
+              path: full,
+              fileName: entry.name,
+              folderLabel: label,
+              size: st.size,
+              mtimeMs: st.mtimeMs,
+              highlightCount: hl?.highlights.length ?? 0,
+            });
+          } catch {
+            // ignore unreadable file
+          }
+        }
+      } catch {
+        // ignore unreadable dir
+      }
+    }
+
+    return out.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, limit);
   }
 
   private getHighlightsFilePath(docId: string): string {
@@ -434,65 +520,210 @@ export class ReaderStore {
   }
 }
 
-export async function openNativePdfPicker(): Promise<string[]> {
+let cachedQuickScanDirs: Array<{ dir: string; label: string }> | null = null;
+
+function runPowerShellEncoded(script: string, timeoutMs = 180_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded],
+      { encoding: 'utf8', windowsHide: true, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (err) {
+          reject(new Error(stderr?.trim() || err.message));
+          return;
+        }
+        resolve((stdout || '').replace(/^\uFEFF/, '').trim());
+      },
+    );
+  });
+}
+
+function resolveQuickScanDirs(): Array<{ dir: string; label: string }> {
+  if (cachedQuickScanDirs) return cachedQuickScanDirs;
+  const home = os.homedir();
+  const candidates: Array<{ dir: string; label: string }> = [];
+  const seen = new Set<string>();
+  const addDir = (dir: string | undefined | null, label: string) => {
+    if (!dir) return;
+    const resolved = path.resolve(dir);
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    if (seen.has(key)) return;
+    if (fs.existsSync(resolved)) {
+      seen.add(key);
+      candidates.push({ dir: resolved, label });
+    }
+  };
+
   if (process.platform === 'win32') {
+    try {
+      const script = `
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$desktop = [Environment]::GetFolderPath('Desktop')
+$downloads = $null
+try {
+  $shell = New-Object -ComObject Shell.Application
+  $downloads = $shell.NameSpace('shell:Downloads').Self.Path
+} catch {}
+[Console]::Out.Write((ConvertTo-Json -InputObject @{ desktop = $desktop; downloads = $downloads } -Compress))
+`;
+      const encoded = Buffer.from(script, 'utf16le').toString('base64');
+      const raw = execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+        { encoding: 'utf8', windowsHide: true, timeout: 3000 },
+      )
+        .replace(/^\uFEFF/, '')
+        .trim();
+      if (raw) {
+        const parsed = JSON.parse(raw) as { desktop?: string; downloads?: string };
+        addDir(parsed.desktop, '桌面');
+        addDir(parsed.downloads, '下载');
+      }
+    } catch {
+      // fall through to standard paths
+    }
+    addDir(path.join(home, 'Desktop'), '桌面');
+    addDir(path.join(home, 'OneDrive', 'Desktop'), '桌面');
+    addDir(path.join(home, 'Downloads'), '下载');
+  } else {
+    addDir(path.join(home, 'Desktop'), '桌面');
+    addDir(path.join(home, 'Downloads'), '下载');
+  }
+
+  cachedQuickScanDirs = candidates;
+  return candidates;
+}
+
+export interface NativePickerResult {
+  paths: string[];
+  cancelled: boolean;
+  error?: string;
+}
+
+export async function openNativePdfPicker(initialDir?: string): Promise<NativePickerResult> {
+  if (process.platform === 'win32') {
+    const initDirB64 =
+      initialDir && fs.existsSync(initialDir)
+        ? Buffer.from(path.resolve(initialDir), 'utf8').toString('base64')
+        : '';
     const psScript = `
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true
+$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+$owner.ShowInTaskbar = $false
+$owner.Opacity = 0
+$owner.Width = 1
+$owner.Height = 1
+
 $dlg = New-Object System.Windows.Forms.OpenFileDialog
 $dlg.Title = '选择要划词翻译阅读的 PDF 文献（支持按住 Ctrl/Shift 多选）'
 $dlg.Filter = 'PDF 文献 (*.pdf)|*.pdf|所有文件 (*.*)|*.*'
 $dlg.Multiselect = $true
 $dlg.CheckFileExists = $true
-if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-  $dlg.FileNames | ForEach-Object { [Console]::Out.WriteLine($_) }
+$dlg.DereferenceLinks = $true
+$dlg.RestoreDirectory = $true
+
+$initDir = ''
+if ('${initDirB64}'.Length -gt 0) {
+  try { $initDir = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${initDirB64}')) } catch {}
+}
+if (-not $initDir -or -not (Test-Path -LiteralPath $initDir)) {
+  $initDir = [Environment]::GetFolderPath('Desktop')
+}
+if ($initDir -and (Test-Path -LiteralPath $initDir)) {
+  $dlg.InitialDirectory = $initDir
+}
+
+$owner.Show()
+$owner.Activate()
+$res = $dlg.ShowDialog($owner)
+$owner.Close()
+$owner.Dispose()
+
+if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
+  $arr = @($dlg.FileNames)
+  [Console]::Out.Write((ConvertTo-Json -InputObject $arr -Compress))
 }
 `;
-    return new Promise((resolve) => {
-      execFile(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-STA', '-Command', psScript],
-        { encoding: 'utf8', windowsHide: true, timeout: 120_000 },
-        (err, stdout) => {
-          if (err || !stdout) {
-            resolve([]);
-            return;
-          }
-          resolve(
-            stdout
-              .split(/\r?\n/)
-              .map((s) => s.trim())
-              .filter(Boolean),
-          );
-        },
-      );
-    });
+    try {
+      const raw = await runPowerShellEncoded(psScript, 180_000);
+      if (!raw) return { paths: [], cancelled: true };
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed) ? parsed : typeof parsed === 'string' ? [parsed] : [];
+      const paths = list
+        .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+        .map((p) => path.resolve(p));
+      return { paths, cancelled: paths.length === 0 };
+    } catch (err) {
+      return {
+        paths: [],
+        cancelled: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
   }
 
   if (process.platform === 'darwin') {
+    const defaultLoc =
+      initialDir && fs.existsSync(initialDir)
+        ? `default location POSIX file "${path.resolve(initialDir).replace(/"/g, '\\"')}"`
+        : 'default location (path to desktop folder)';
     const appleScript =
-      'set chosen to choose file with prompt "选择要阅读的 PDF 文献" of type {"com.adobe.pdf"} with multiple selections allowed\n' +
+      `set chosen to choose file with prompt "选择要阅读的 PDF 文献" of type {"com.adobe.pdf"} ${defaultLoc} with multiple selections allowed\n` +
       'set out to ""\n' +
       'repeat with f in chosen\n' +
       '  set out to out & POSIX path of f & linefeed\n' +
       'end repeat\n' +
       'return out';
     return new Promise((resolve) => {
-      execFile('osascript', ['-e', appleScript], { encoding: 'utf8', timeout: 120_000 }, (err, stdout) => {
-        if (err || !stdout) return resolve([]);
-        resolve(stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean));
+      execFile('osascript', ['-e', appleScript], { encoding: 'utf8', timeout: 180_000 }, (err, stdout, stderr) => {
+        if (err) {
+          const msg = stderr?.trim() || err.message;
+          if (msg.includes('-128') || msg.toLowerCase().includes('user canceled')) {
+            return resolve({ paths: [], cancelled: true });
+          }
+          return resolve({ paths: [], cancelled: false, error: msg });
+        }
+        const paths = (stdout || '')
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        resolve({ paths, cancelled: paths.length === 0 });
       });
     });
   }
 
-  // Linux best-effort zenity fallback
+  // Linux best-effort zenity -> kdialog fallback
   return new Promise((resolve) => {
+    const startArg =
+      initialDir && fs.existsSync(initialDir)
+        ? `--filename=${path.resolve(initialDir)}/`
+        : `--filename=${path.join(os.homedir(), 'Desktop')}/`;
     execFile(
       'zenity',
-      ['--file-selection', '--multiple', '--separator=\n', '--file-filter=PDF (*.pdf) | *.pdf'],
-      { encoding: 'utf8', timeout: 120_000 },
+      ['--file-selection', '--multiple', '--separator=\n', startArg, '--file-filter=PDF (*.pdf) | *.pdf'],
+      { encoding: 'utf8', timeout: 180_000 },
       (err, stdout) => {
-        if (err || !stdout) return resolve([]);
-        resolve(stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean));
+        if (!err) {
+          const paths = (stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+          return resolve({ paths, cancelled: paths.length === 0 });
+        }
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          return resolve({
+            paths: [],
+            cancelled: false,
+            error: '未找到系统文件选择器 (zenity)，请使用「网页选择器导入」或直接拖拽 PDF。',
+          });
+        }
+        resolve({ paths: [], cancelled: true });
       },
     );
   });
@@ -503,33 +734,48 @@ export async function saveNativeMarkdownDialog(
   defaultName: string,
 ): Promise<string | null> {
   if (process.platform === 'win32') {
-    const safeDir = defaultDir.replace(/'/g, "''");
-    const safeName = defaultName.replace(/'/g, "''");
+    const dirB64 = Buffer.from(defaultDir, 'utf8').toString('base64');
+    const nameB64 = Buffer.from(defaultName, 'utf8').toString('base64');
     const psScript = `
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+$initDir = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${dirB64}'))
+$initName = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${nameB64}'))
+
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true
+$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+$owner.ShowInTaskbar = $false
+$owner.Opacity = 0
+$owner.Width = 1
+$owner.Height = 1
+
 $dlg = New-Object System.Windows.Forms.SaveFileDialog
 $dlg.Title = '导出双语文献翻译笔记 (Markdown)'
 $dlg.Filter = 'Markdown 文件 (*.md)|*.md|所有文件 (*.*)|*.*'
-$dlg.InitialDirectory = '${safeDir}'
-$dlg.FileName = '${safeName}'
-if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-  [Console]::Out.WriteLine($dlg.FileName)
+$dlg.DefaultExt = 'md'
+if (Test-Path -LiteralPath $initDir) { $dlg.InitialDirectory = $initDir }
+$dlg.FileName = $initName
+
+$owner.Show()
+$owner.Activate()
+$res = $dlg.ShowDialog($owner)
+$owner.Close()
+$owner.Dispose()
+
+if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
+  [Console]::Out.Write($dlg.FileName)
 }
 `;
-    return new Promise((resolve) => {
-      execFile(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-STA', '-Command', psScript],
-        { encoding: 'utf8', windowsHide: true, timeout: 120_000 },
-        (err, stdout) => {
-          if (err || !stdout?.trim()) {
-            resolve(null);
-            return;
-          }
-          resolve(stdout.trim());
-        },
-      );
-    });
+    try {
+      const selected = await runPowerShellEncoded(psScript, 180_000);
+      return selected ? path.resolve(selected) : null;
+    } catch {
+      return null;
+    }
   }
 
   if (process.platform === 'darwin') {

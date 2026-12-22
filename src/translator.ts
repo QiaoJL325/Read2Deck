@@ -21,14 +21,27 @@ interface ParsedProxy {
 }
 
 const COMPOUND_HYPHEN_PREFIXES = new Set([
-  'non', 'self', 'co', 're', 'pre', 'post', 'anti', 'cross', 'high', 'low',
-  'well', 'multi', 'quasi', 'semi', 'inter', 'intra', 'layer', 'side', 'full',
-  'large', 'small', 'all', 'open', 'short', 'long', 'near', 'far', 'photo',
-  'electro', 'thermo', 'nano', 'micro', 'macro', 'one', 'two', 'three', 'four',
-  'single', 'double', 'triple', 'bulk', 'solid', 'liquid', 'solution', 'vapor',
-  'charge', 'energy', 'state', 'time', 'space', 'phase', 'band', 'spin', 'in',
-  'ex', 'de', 'sub', 'super', 'ultra', 'over', 'under', 'out', 'up', 'down',
-  'eco', 'bio', 'green', 'p', 'n', 'i', 'j', 'h', 'd', 'a', 'pi', 'sp',
+  'non', 'self', 'well', 'high', 'low', 'cross', 'mini', 'quasi', 'semi', 'anti',
+  'multi', 'single', 'double', 'triple', 'one', 'two', 'three', 'four', 'open',
+  'short', 'long', 'large', 'small', 'full', 'all', 'half', 'wide', 'zero',
+  'solid', 'bulk', 'side', 'layer', 'solution', 'vapor', 'liquid', 'thin', 'thick',
+  'charge', 'energy', 'state', 'time', 'space', 'phase', 'band', 'spin', 'near',
+  'far', 'eco', 'bio', 'green', 'step', 'face', 'edge', 'end', 'top', 'bottom',
+  'left', 'right', 'light', 'dark', 'soft', 'hard', 'fast', 'slow', 'free', 'dual',
+  'by',
+]);
+
+const COMPOUND_HYPHEN_SUFFIXES = new Set([
+  'type', 'doped', 'based', 'rich', 'poor', 'free', 'like', 'assisted', 'induced',
+  'driven', 'mediated', 'dependent', 'independent', 'sensitive', 'responsive',
+  'active', 'aligned', 'oriented', 'ordered', 'layered', 'bonded', 'linked',
+  'bridged', 'coupled', 'substituted', 'terminated', 'functionalized', 'modified',
+  'treated', 'coated', 'cast', 'processed', 'annealed', 'deposited', 'grown',
+  'etched', 'conjugated', 'stacking', 'shaped', 'sized', 'scale', 'scaled',
+  'level', 'order', 'mode', 'wave', 'gap', 'cell', 'film', 'phase', 'state',
+  'step', 'fold', 'way', 'side', 'end', 'line', 'term', 'range', 'field', 'rate',
+  'yield', 'plane', 'circuit', 'module', 'assembled', 'defined', 'halogenated',
+  'band', 'channel', 'junction', 'hybridized', 'layer',
 ]);
 
 let cachedSystemProxy: { value: string | null; checkedAt: number } | null = null;
@@ -362,9 +375,11 @@ export function cleanPdfSelectionText(raw: string): string {
     .replace(/\uFB03/g, 'ffi')
     .replace(/\uFB04/g, 'ffl');
 
-  // Rejoin hyphenated line breaks smartly
-  text = text.replace(/([A-Za-z]{1,20})-\s*\n\s*([a-z]{2,})/g, (_m, left: string, right: string) => {
-    if (COMPOUND_HYPHEN_PREFIXES.has(left.toLowerCase())) {
+  // Rejoin hyphenated line breaks smartly (fix e.g. "de-\nvices" -> "devices", keep "non-\nhalogenated" / "p-\ntype")
+  text = text.replace(/([A-Za-z]{1,20})-[ \t]*\n[ \t]*([a-z]{2,})/g, (_m, left: string, right: string) => {
+    const l = left.toLowerCase();
+    const r = right.toLowerCase();
+    if (COMPOUND_HYPHEN_PREFIXES.has(l) || COMPOUND_HYPHEN_SUFFIXES.has(r)) {
       return `${left}-${right}`;
     }
     return `${left}${right}`;

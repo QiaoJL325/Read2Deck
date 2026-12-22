@@ -1,7 +1,7 @@
 {
   "name": "zotero-pdf-translator",
   "displayName": "文献划词翻译",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "右侧边栏 PDF 学术文献划词翻译与 AI 问答阅读器，与本地及云端 Zotero 文献库深度联动：支持直接浏览与检索 Zotero 文集/标签并一键打开 PDF，鼠标划选任意段落弹出「翻译 / ✨ 问 AI / 📎 引用」操作条，既可即时多引擎/大模型翻译与高亮保存、回写 Zotero 笔记与 PDF 标注，也可针对选中段落直接输入问题向当前对话 AI 提问或多段累计引用到聊天输入框。",
   "author": {
     "name": "QiaoJL325",

@@ -220,7 +220,7 @@ const transport = new StdioClientTransport({
   args: [serverEntry, `--data-dir=${tmpDataDir}`],
   stderr: 'pipe',
 });
-const client = new Client({ name: 'zpt-e2e-test', version: '1.1.1' });
+const client = new Client({ name: 'zpt-e2e-test', version: '1.2.0' });
 
 try {
   const mock = createMockZoteroLibrary(tmpZoteroDir);
@@ -244,6 +244,12 @@ try {
   assert.ok(html.includes('id="ask-ai-popover"'), 'Ask-AI custom question popover must be present');
   assert.ok(html.includes('id="btn-ribbon-close"'), 'Close current document button must be present');
   assert.ok(html.includes('id="btn-tabs-close-all"'), 'Close all tabs button must be present');
+  assert.ok(html.includes('id="hidden-file-input"'), 'Browser file input fallback must be present');
+  assert.ok(html.includes('id="open-menu"'), 'Quick open dropdown menu must be present');
+  assert.ok(html.includes('id="btn-reading-theme"'), 'Reading paper theme toggle must be present');
+  assert.ok(html.includes('id="find-bar"'), 'Floating quick find bar must be present');
+  assert.ok(html.includes('id="hl-filter-input"'), 'Highlights filter input must be present');
+  assert.ok(html.includes('id="sel-btn-copy"'), 'Selection clean-copy button must be present');
   console.log(`   OK: app.html is ${(Buffer.byteLength(html, 'utf8') / (1024 * 1024)).toFixed(2)} MiB`);
 
   console.log('3. Checking registered tools & entrypoints...');
@@ -375,16 +381,87 @@ try {
   assert.equal(closeRes.structuredContent.ok, true);
   console.log('   OK: Delete highlight & close active PDF verified');
 
+  console.log('8. Testing v1.2.0 desktop/local import improvements (content-hash dedup, Chinese name, quoted/file URI path, readingTheme, remove_recent)...');
+  const rawPdfBytes = fs.readFileSync(mock.pdfPath);
+  const b64 = rawPdfBytes.toString('base64');
+  const up1 = await client.callTool({
+    name: 'reader_upload_pdf',
+    arguments: {
+      fileName: '朱磊 - 2025 - Organic Solar Cells (测试).pdf',
+      chunkBase64: b64,
+      chunkIndex: 0,
+      totalChunks: 1,
+    },
+  });
+  assert.equal(up1.structuredContent.done, true);
+  assert.ok(up1.structuredContent.fileName.includes('朱磊 - 2025 - Organic Solar Cells (测试).pdf'));
+
+  // Re-uploading the exact same PDF content must resolve to the exact same path so highlights persist!
+  const up2 = await client.callTool({
+    name: 'reader_upload_pdf',
+    arguments: {
+      fileName: '朱磊 - 2025 - Organic Solar Cells (测试).pdf',
+      chunkBase64: b64,
+      chunkIndex: 0,
+      totalChunks: 1,
+    },
+  });
+  assert.equal(up2.structuredContent.path, up1.structuredContent.path, 'Identical re-uploaded PDF must reuse path/docId');
+
+  // Invalid non-PDF upload must fail cleanly
+  const badUp = await client.callTool({
+    name: 'reader_upload_pdf',
+    arguments: {
+      fileName: 'fake.pdf',
+      chunkBase64: Buffer.from('not a pdf file at all').toString('base64'),
+      chunkIndex: 0,
+      totalChunks: 1,
+    },
+  });
+  assert.equal(badUp.isError, true, 'Non-PDF bytes must be rejected');
+
+  // Quoted path & file:/// URI open must work cleanly
+  const quotedOpen = await client.callTool({
+    name: 'reader_open_pdf',
+    arguments: { path: `"${up1.structuredContent.path}"` },
+  });
+  assert.equal(quotedOpen.structuredContent.sourcePath, up1.structuredContent.path);
+
+  const fileUri =
+    process.platform === 'win32'
+      ? `file:///${up1.structuredContent.path.replace(/\\/g, '/')}`
+      : `file://${up1.structuredContent.path}`;
+  const uriOpen = await client.callTool({
+    name: 'reader_open_pdf',
+    arguments: { path: encodeURI(fileUri) },
+  });
+  assert.equal(uriOpen.structuredContent.sourcePath, up1.structuredContent.path);
+
+  // Reading theme persistence & remove recent
+  const themeRes = await client.callTool({
+    name: 'reader_save_settings',
+    arguments: { readingTheme: 'dark' },
+  });
+  assert.equal(themeRes.structuredContent.settings.readingTheme, 'dark');
+
+  const rmRecentRes = await client.callTool({
+    name: 'reader_remove_recent',
+    arguments: { path: up1.structuredContent.path },
+  });
+  assert.ok(!rmRecentRes.structuredContent.recentFiles.some((r) => r.path === up1.structuredContent.path));
+  console.log('   OK: Content-hashed upload dedup, Chinese filename preservation, quoted/URI open, readingTheme & remove_recent verified');
+
   if (runLiveTranslate) {
-    console.log('8. [Optional --live-translate] Testing live PDF text cleaning + translation + cache...');
+    console.log('9. [Optional --live-translate] Testing improved PDF hyphenation cleaning + live translation + cache...');
     const samplePdfText =
-      'Organic solar cells pro-\ncessed from non-\nhalogenated solvents achieve 20.8%\npower conversion efficiency.';
+      'Organic solar cell de-\nvices pro-\ncessed from non-\nhalogenated solvents with p-\ntype inter-\nface and mini-\nmodule design achieve 20.8%\npower conversion efficiency.';
     const tr1 = await client.callTool({
       name: 'reader_translate',
       arguments: { text: samplePdfText, cleanPdf: true, targetLang: 'zh-CN' },
     });
     const t1 = tr1.structuredContent;
-    assert.ok(t1.cleanedText.includes('processed from non-halogenated'));
+    assert.ok(t1.cleanedText.includes('devices processed from non-halogenated'), `Got: ${t1.cleanedText}`);
+    assert.ok(t1.cleanedText.includes('p-type interface and mini-module'), `Got: ${t1.cleanedText}`);
     assert.ok(/[\u4e00-\u9fff]/.test(t1.translatedText));
     const tr2 = await client.callTool({
       name: 'reader_translate',

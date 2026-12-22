@@ -15,6 +15,7 @@ import {
   openNativePdfPicker,
   ReaderStore,
   resolveDataDir,
+  sanitizeReadableFileName,
   sanitizeSlug,
   saveNativeMarkdownDialog,
   toPublicSettings,
@@ -53,7 +54,7 @@ const zotero = new ZoteroService();
 const binaryTokenMap = new Map<string, string>();
 const activeUploads = new Map<
   string,
-  { tmpPath: string; finalPath: string; totalChunks: number; received: number }
+  { tmpPath: string; cleanName: string; totalChunks: number; received: number; hash: crypto.Hash }
 >();
 
 function registerBinaryToken(filePath: string): string {
@@ -71,7 +72,7 @@ function registerBinaryToken(filePath: string): string {
 
 const server = new McpServer({
   name: 'zotero-pdf-translator',
-  version: '1.0.0',
+  version: '1.2.0',
 });
 
 // 1. Register MCP App self-contained HTML UI resource
@@ -255,6 +256,7 @@ registerAppTool(
         zoteroStatus,
         recentFiles,
         contextPdfs,
+        localPdfs: store.discoverQuickLocalPdfs(),
         settings: toPublicSettings(settings),
       },
     };
@@ -486,6 +488,7 @@ server.registerTool(
       zoteroStatus,
       recentFiles,
       contextPdfs: store.discoverContextPdfs(),
+      localPdfs: store.discoverQuickLocalPdfs(),
       settings: toPublicSettings(settings),
     };
 
@@ -896,6 +899,7 @@ server.registerTool(
       selectActionMode: z.enum(['menu', 'auto_translate']).optional(),
       autoTranslateOnSelect: z.boolean().optional(),
       cleanPdfLineBreaks: z.boolean().optional(),
+      readingTheme: z.enum(['original', 'sepia', 'dark']).optional(),
       proxyMode: z.enum(['auto', 'direct', 'custom']).optional(),
       customProxyUrl: z.string().optional(),
       llmBaseUrl: z.string().optional(),
@@ -926,6 +930,7 @@ server.registerTool(
       patch.selectActionMode = input.autoTranslateOnSelect ? 'auto_translate' : 'menu';
     }
     if (input.cleanPdfLineBreaks !== undefined) patch.cleanPdfLineBreaks = input.cleanPdfLineBreaks;
+    if (input.readingTheme !== undefined) patch.readingTheme = input.readingTheme;
     if (input.proxyMode !== undefined) patch.proxyMode = input.proxyMode;
     if (input.customProxyUrl !== undefined) patch.customProxyUrl = input.customProxyUrl;
     if (input.llmBaseUrl !== undefined) patch.llmBaseUrl = input.llmBaseUrl;
@@ -991,15 +996,15 @@ server.registerTool(
 server.registerTool(
   'reader_pick_pdf',
   {
-    description: 'App-only: open native OS multi-PDF file picker dialog.',
+    description: 'App-only: open native OS multi-PDF file picker dialog (UTF-8 safe, front-most, defaults to Desktop).',
     inputSchema: {},
     _meta: APP_ONLY_META,
   },
   async () => {
-    const selected = await openNativePdfPicker();
+    const picked = await openNativePdfPicker(store.getLastPickerDir());
     const validPaths: string[] = [];
     const skipped: string[] = [];
-    for (const p of selected) {
+    for (const p of picked.paths) {
       try {
         const info = validateLocalPdf(p);
         validPaths.push(info.absPath);
@@ -1007,9 +1012,18 @@ server.registerTool(
         skipped.push(`${path.basename(p)}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    if (validPaths.length > 0) {
+      store.setLastPickerDir(path.dirname(validPaths[0]));
+    }
     return {
-      content: [{ type: 'text' as const, text: validPaths.join('\n') || 'cancelled' }],
-      structuredContent: { path: validPaths[0] ?? null, paths: validPaths, skipped },
+      content: [{ type: 'text' as const, text: validPaths.join('\n') || picked.error || 'cancelled' }],
+      structuredContent: {
+        path: validPaths[0] ?? null,
+        paths: validPaths,
+        skipped,
+        cancelled: picked.cancelled,
+        error: picked.error ?? null,
+      },
     };
   },
 );
@@ -1017,7 +1031,7 @@ server.registerTool(
 server.registerTool(
   'reader_upload_pdf',
   {
-    description: 'App-only: receive drag-and-drop uploaded PDF file chunks.',
+    description: 'App-only: receive drag-and-drop or browser file-input uploaded PDF chunks.',
     inputSchema: {
       uploadId: z.string().optional(),
       fileName: z.string().min(1).max(240),
@@ -1035,39 +1049,88 @@ server.registerTool(
         throw new Error('上传会话已过期，请重试。');
       }
       if (path.extname(fileName).toLowerCase() !== '.pdf') {
-        throw new Error(`仅支持拖入 PDF 文件（当前：${fileName}）`);
+        throw new Error(`仅支持导入 PDF 文件（当前：${fileName}）`);
       }
-      const cleanName = `${sanitizeSlug(fileName)}.pdf`;
-      const uploadSubDir = path.join(store.uploadsDir, `${Date.now()}-${id.slice(0, 6)}`);
-      fs.mkdirSync(uploadSubDir, { recursive: true });
-      const finalPath = path.join(uploadSubDir, cleanName);
-      const tmpPath = `${finalPath}.part`;
+      const cleanName = sanitizeReadableFileName(fileName);
+      const stagingDir = path.join(store.uploadsDir, '.staging');
+      fs.mkdirSync(stagingDir, { recursive: true });
+      const tmpPath = path.join(stagingDir, `${Date.now()}-${id}.part`);
       fs.writeFileSync(tmpPath, Buffer.alloc(0));
-      session = { tmpPath, finalPath, totalChunks, received: 0 };
+      session = {
+        tmpPath,
+        cleanName,
+        totalChunks,
+        received: 0,
+        hash: crypto.createHash('sha256'),
+      };
       activeUploads.set(id, session);
     }
 
-    fs.appendFileSync(session.tmpPath, Buffer.from(chunkBase64, 'base64'));
-    session.received += 1;
+    try {
+      const chunkBuf = Buffer.from(chunkBase64, 'base64');
+      if (chunkIndex === 0 && chunkBuf.length >= 5) {
+        const head = chunkBuf.subarray(0, 1024).toString('latin1');
+        if (!head.includes('%PDF-')) {
+          throw new Error(`文件内容不是有效的 PDF 格式：${fileName}`);
+        }
+      }
+      fs.appendFileSync(session.tmpPath, chunkBuf);
+      session.hash.update(chunkBuf);
+      session.received += 1;
 
-    if (chunkIndex + 1 >= session.totalChunks) {
-      fs.renameSync(session.tmpPath, session.finalPath);
-      const savedPath = session.finalPath;
-      activeUploads.delete(id);
+      if (chunkIndex + 1 >= session.totalChunks) {
+        const contentHash = session.hash.digest('hex').slice(0, 14);
+        const destDir = path.join(store.uploadsDir, contentHash);
+        fs.mkdirSync(destDir, { recursive: true });
+        const finalPath = path.join(destDir, session.cleanName);
+        if (fs.existsSync(finalPath)) {
+          // Identical PDF already imported previously — reuse path so highlights & reading progress persist!
+          fs.unlinkSync(session.tmpPath);
+        } else {
+          fs.renameSync(session.tmpPath, finalPath);
+        }
+        activeUploads.delete(id);
+        return {
+          content: [{ type: 'text' as const, text: finalPath }],
+          structuredContent: {
+            done: true,
+            uploadId: id,
+            path: finalPath,
+            fileName: path.basename(finalPath),
+          },
+        };
+      }
+
       return {
-        content: [{ type: 'text' as const, text: savedPath }],
-        structuredContent: {
-          done: true,
-          uploadId: id,
-          path: savedPath,
-          fileName: path.basename(savedPath),
-        },
+        content: [{ type: 'text' as const, text: `chunk ${chunkIndex + 1}/${totalChunks}` }],
+        structuredContent: { done: false, uploadId: id },
       };
+    } catch (err) {
+      try {
+        if (fs.existsSync(session.tmpPath)) fs.unlinkSync(session.tmpPath);
+      } catch {
+        // ignore
+      }
+      activeUploads.delete(id);
+      throw err;
     }
+  },
+);
 
+server.registerTool(
+  'reader_remove_recent',
+  {
+    description: 'App-only: remove a PDF entry from the recent files list.',
+    inputSchema: {
+      path: z.string().min(1),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ path: targetPath }) => {
+    const recentFiles = store.removeRecentPdf(targetPath);
     return {
-      content: [{ type: 'text' as const, text: `chunk ${chunkIndex + 1}/${totalChunks}` }],
-      structuredContent: { done: false, uploadId: id },
+      content: [{ type: 'text' as const, text: 'removed' }],
+      structuredContent: { recentFiles },
     };
   },
 );
@@ -1153,6 +1216,7 @@ server.registerTool(
         activePath: store.getActivePath() ?? null,
         recentFiles: store.listRecentPdfs(),
         contextPdfs: store.discoverContextPdfs(),
+        localPdfs: store.discoverQuickLocalPdfs(),
         zoteroStatus,
       },
     };

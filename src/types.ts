@@ -4,6 +4,8 @@ export type TargetLanguage = 'zh-CN' | 'en' | 'zh-TW' | 'ja';
 
 export type HighlightColor = 'yellow' | 'blue' | 'green' | 'pink' | 'purple';
 
+export type ReadingTheme = 'original' | 'sepia' | 'dark';
+
 export interface NormalizedRect {
   /** Normalized [0..1] left coordinate relative to rendered page stage */
   x: number;
@@ -77,6 +79,15 @@ export interface ContextPdfEntry {
   highlightCount: number;
 }
 
+export interface LocalQuickPdfEntry {
+  path: string;
+  fileName: string;
+  folderLabel: string;
+  size: number;
+  mtimeMs: number;
+  highlightCount: number;
+}
+
 export interface TranslatorSettings {
   engine: TranslationEngine;
   targetLang: TargetLanguage;
@@ -84,6 +95,7 @@ export interface TranslatorSettings {
   selectActionMode: 'menu' | 'auto_translate';
   autoTranslateOnSelect: boolean;
   cleanPdfLineBreaks: boolean;
+  readingTheme: ReadingTheme;
   proxyMode: 'auto' | 'direct' | 'custom';
   customProxyUrl: string;
   // Custom OpenAI-compatible LLM settings
@@ -208,6 +220,7 @@ export interface OpenPdfPayload {
   zoteroStatus: ZoteroStatus;
   recentFiles: RecentPdfEntry[];
   contextPdfs: ContextPdfEntry[];
+  localPdfs?: LocalQuickPdfEntry[];
   settings: PublicTranslatorSettings;
 }
 

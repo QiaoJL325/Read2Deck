@@ -10,21 +10,65 @@
 </head>
 <body>
   <div id="app-shell">
+    <!-- Hidden browser file input fallback (instant zero-blocking multi-PDF import) -->
+    <input id="hidden-file-input" type="file" accept=".pdf,application/pdf" multiple class="hidden" />
+
     <!-- Top Header Toolbar -->
     <header id="topbar">
       <div class="tb-group tb-left">
-        <button id="btn-zotero-drawer" class="btn btn-zotero" title="打开/收起 Zotero 文献库浏览器 (Z)">
+        <button id="btn-zotero-drawer" class="btn btn-zotero" title="打开/收起 Zotero 文献库浏览器 (快捷键 Z)">
           <span class="z-badge">Z</span>
           <span class="btn-label">Zotero</span>
           <span id="zotero-count-pill" class="count-pill hidden">0</span>
         </button>
-        <button id="btn-open-pdf" class="btn btn-ghost" title="打开本地 PDF 文件（支持多选）">
-          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H8l1.6 1.8H15.5A1.5 1.5 0 0 1 17 8.3v6.2a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5v-8Z"/></svg>
-          <span class="btn-label">打开</span>
-        </button>
+
+        <div class="split-btn-wrap dropdown-wrap">
+          <button id="btn-open-pdf" class="btn btn-ghost split-main" title="打开系统文件选择器导入 PDF（支持多选，快捷键 Ctrl+O）">
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.2A1.7 1.7 0 0 1 4.7 4.5h3.5l1.6 1.8h5.5A1.7 1.7 0 0 1 17 8v6.3a1.7 1.7 0 0 1-1.7 1.7H4.7A1.7 1.7 0 0 1 3 14.3V6.2Z"/></svg>
+            <span class="btn-label">打开</span>
+          </button>
+          <button id="btn-open-menu" class="btn btn-ghost split-caret" title="从桌面/下载快捷导入、粘贴路径或网页选择器导入" aria-label="更多打开方式">
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.2 8 9.7l3.5-3.5"/></svg>
+          </button>
+          <div id="open-menu" class="dropdown-menu dropdown-open-menu hidden">
+            <div class="open-menu-actions">
+              <button id="menu-act-native-pick" class="dropdown-item dropdown-item-row" type="button">
+                <span class="item-ico">
+                  <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 6.2A1.7 1.7 0 0 1 4.7 4.5h3.5l1.6 1.8h5.5A1.7 1.7 0 0 1 17 8v6.3a1.7 1.7 0 0 1-1.7 1.7H4.7A1.7 1.7 0 0 1 3 14.3V6.2Z"/></svg>
+                </span>
+                <span class="item-col">
+                  <span class="dropdown-item-title">系统文件选择器（推荐）</span>
+                  <span class="dropdown-item-sub">直读原路径 · 支持中文路径与多选</span>
+                </span>
+              </button>
+              <button id="menu-act-web-pick" class="dropdown-item dropdown-item-row" type="button">
+                <span class="item-ico">
+                  <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13.5V4.5m0 0-3.2 3.2M10 4.5l3.2 3.2M4 14.5v1a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-1"/></svg>
+                </span>
+                <span class="item-col">
+                  <span class="dropdown-item-title">网页文件选择器导入</span>
+                  <span class="dropdown-item-sub">零弹窗阻塞 · 备用高速导入通道</span>
+                </span>
+              </button>
+            </div>
+            <div class="open-menu-path-box">
+              <div class="open-menu-path-label">粘贴本地路径 / file:/// 链接</div>
+              <div class="open-menu-path-row">
+                <input id="menu-path-input" type="text" placeholder="如 C:\Users\...\Desktop\paper.pdf" />
+                <button id="menu-path-go" class="mini-btn mini-btn-accent" type="button">打开</button>
+              </div>
+            </div>
+            <div class="dropdown-section-head">
+              <span class="dropdown-section-title">桌面与下载 PDF</span>
+              <button id="menu-refresh-local" class="link-btn" type="button">刷新</button>
+            </div>
+            <div id="open-menu-local-list" class="open-menu-local-list"></div>
+          </div>
+        </div>
+
         <div class="dropdown-wrap">
-          <button id="btn-recent" class="btn btn-ghost btn-icon-only" title="最近阅读与本轮对话 PDF">
-            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.8 1.6"/></svg>
+          <button id="btn-recent" class="btn btn-ghost btn-icon-only" title="最近阅读与本轮对话 PDF" aria-label="最近阅读">
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="M10 6.2V10l2.6 1.5"/></svg>
           </button>
           <div id="recent-menu" class="dropdown-menu hidden"></div>
         </div>
@@ -32,30 +76,34 @@
 
       <div id="doc-controls" class="tb-group tb-center hidden">
         <div class="seg-control">
-          <button id="btn-prev-page" class="seg-btn" title="上一页">‹</button>
+          <button id="btn-prev-page" class="seg-btn" title="上一页 ([)">‹</button>
           <input id="page-input" class="page-input" type="text" value="1" aria-label="页码" />
           <span id="page-total" class="page-total">/ 1</span>
-          <button id="btn-next-page" class="seg-btn" title="下一页">›</button>
+          <button id="btn-next-page" class="seg-btn" title="下一页 (])">›</button>
         </div>
         <div class="seg-control">
-          <button id="btn-zoom-out" class="seg-btn" title="缩小 (-)">−</button>
-          <button id="btn-zoom-fit" class="seg-btn seg-zoom" title="适应宽度 (0)">100%</button>
-          <button id="btn-zoom-in" class="seg-btn" title="放大 (+)">+</button>
+          <button id="btn-zoom-out" class="seg-btn" title="缩小 (Ctrl+-)">−</button>
+          <button id="btn-zoom-fit" class="seg-btn seg-zoom" title="重置适应宽度 (Ctrl+0)">100%</button>
+          <button id="btn-zoom-in" class="seg-btn" title="放大 (Ctrl++)">+</button>
         </div>
+        <button id="btn-reading-theme" class="btn btn-ghost btn-theme-pill" title="切换 PDF 纸张阅读模式：原色纸白 / 温暖护眼 / 暗色夜读">
+          <span id="reading-theme-dot" class="theme-swatch swatch-original"></span>
+          <span id="reading-theme-label" class="btn-label-sm">纸白</span>
+        </button>
       </div>
 
       <div class="tb-group tb-right">
-        <button id="btn-auto-mode" class="btn btn-pill active" title="切换划词行为：「划词选单（翻译 / 问 AI / 引用）」或「划词自动即译」">
+        <button id="btn-auto-mode" class="btn btn-pill" title="切换划词行为：「划词选单（翻译 / 问 AI / 引用 / 复制）」或「划词自动即译」">
           <span class="dot"></span>
           <span id="auto-mode-label">选单</span>
         </button>
-        <button id="btn-inspector" class="btn btn-ghost" title="打开/收起译文、笔记与 Zotero 详情抽屉">
-          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="14" height="14" rx="2.5"/><path d="M12.5 3v14"/></svg>
-          <span class="btn-label">译文/笔记</span>
+        <button id="btn-inspector" class="btn btn-ghost" title="打开/收起译文笔记、Zotero 详情与目录抽屉">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3.5" width="14" height="13" rx="2.2"/><path d="M12.2 3.5v13"/></svg>
+          <span class="btn-label">笔记</span>
           <span id="hl-count-pill" class="count-pill hidden">0</span>
         </button>
-        <button id="btn-settings" class="btn btn-ghost btn-icon-only" title="翻译引擎、大模型 API 与 Zotero 联动设置">
-          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="2.8"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/></svg>
+        <button id="btn-settings" class="btn btn-ghost btn-icon-only" title="翻译引擎、大模型 API 与 Zotero 联动设置" aria-label="设置">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.7"/><path d="M10 2.5v1.9M10 15.6v1.9M2.5 10h1.9M15.6 10h1.9M4.7 4.7l1.35 1.35M13.95 13.95l1.35 1.35M15.3 4.7l-1.35 1.35M6.05 13.95l-1.35 1.35"/></svg>
         </button>
       </div>
     </header>
@@ -63,28 +111,36 @@
     <!-- Multi-PDF Tabs Bar -->
     <div id="tabs-bar" class="hidden">
       <div id="tabs-list"></div>
-      <button id="btn-tab-add" class="tab-add-btn" title="打开更多 PDF">+</button>
+      <button id="btn-tab-add" class="tab-add-btn" title="打开更多 PDF (Ctrl+O)">+</button>
       <button id="btn-tabs-close-all" class="tab-close-all-btn hidden" title="关闭全部已打开的文献">全部关闭</button>
     </div>
 
     <!-- Active Paper Zotero Status Ribbon -->
     <div id="paper-ribbon" class="hidden">
       <div class="ribbon-left">
-        <span id="ribbon-zotero-tag" class="ribbon-tag hidden">Zotero</span>
+        <button id="ribbon-zotero-tag" class="ribbon-tag hidden" type="button" title="查看 Zotero 文献详情、摘要与引用">Zotero</button>
         <span id="ribbon-title" class="ribbon-title" title=""></span>
         <span id="ribbon-meta" class="ribbon-meta"></span>
       </div>
       <div class="ribbon-actions">
         <button id="btn-ribbon-staged" class="mini-btn mini-btn-ai hidden" title="聊天输入框已挂载的文献引用，点击清空">📎 已引用 0 段 ✕</button>
         <button id="btn-ribbon-zotero-open" class="mini-btn hidden" title="在 Zotero 桌面端直接打开此页">↗ Zotero</button>
-        <button id="btn-ribbon-sync" class="mini-btn mini-btn-accent hidden" title="将本篇划词翻译笔记同步写入 Zotero">↑ 同步 Zotero</button>
-        <button id="btn-ribbon-search" class="mini-btn" title="在 PDF 内搜索 (Ctrl+F)">🔍</button>
-        <button id="btn-ribbon-close" class="mini-btn mini-btn-danger" title="关闭当前已打开的文献">✕ 关闭</button>
+        <button id="btn-ribbon-sync" class="mini-btn mini-btn-accent hidden" title="将本篇划词翻译笔记同步写入 Zotero">↑ 同步</button>
+        <button id="btn-ribbon-search" class="mini-btn mini-btn-icon" title="在当前 PDF 内查找 (Ctrl+F)" aria-label="查找">
+          <svg viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="8" r="4.8"/><path d="m11.8 11.8 3.2 3.2"/></svg>
+        </button>
+        <button id="btn-ribbon-close" class="mini-btn mini-btn-danger" title="关闭当前已打开的文献 (Ctrl+W)">✕ 关闭</button>
+      </div>
+      <div id="reading-progress-track" class="reading-progress-track">
+        <div id="reading-progress-fill" class="reading-progress-fill"></div>
       </div>
     </div>
 
     <!-- Main Workspace Area -->
     <div id="workspace">
+      <!-- Backdrop Scrim for Slide-Over Zotero Drawer -->
+      <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+
       <!-- Collapsible Left Zotero Library Drawer -->
       <aside id="zotero-drawer" class="drawer-left hidden">
         <div class="drawer-header">
@@ -94,7 +150,9 @@
             <span id="zotero-status-dot" class="status-dot" title="连接状态"></span>
           </div>
           <div class="drawer-header-actions">
-            <button id="btn-zotero-refresh" class="icon-btn" title="刷新 Zotero 数据库">↻</button>
+            <button id="btn-zotero-refresh" class="icon-btn" title="刷新 Zotero 数据库">
+              <svg viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 9a5.5 5.5 0 1 1-1.4-3.7M14.5 3.8v2.5H12"/></svg>
+            </button>
             <button id="btn-zotero-close" class="icon-btn" title="收起抽屉">✕</button>
           </div>
         </div>
@@ -102,17 +160,28 @@
         <div id="zotero-status-bar" class="zotero-status-bar">正在读取本地 Zotero 文献库…</div>
 
         <div class="zotero-search-row">
-          <input id="zotero-search-input" type="search" placeholder="搜索标题、作者、期刊、DOI、标签…" />
+          <div class="search-input-wrap">
+            <svg class="search-ico" viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="8" r="4.6"/><path d="m11.6 11.6 3.1 3.1"/></svg>
+            <input id="zotero-search-input" type="search" placeholder="搜索标题、作者、期刊、DOI、标签…" />
+          </div>
+        </div>
+
+        <div class="zotero-filter-bar">
           <label class="pdf-only-toggle" title="仅显示含本地 PDF 附件的文献">
             <input id="zotero-pdf-only" type="checkbox" checked />
-            <span>仅 PDF</span>
+            <span>仅含 PDF</span>
           </label>
+          <select id="zotero-sort-select" class="mini-select" title="文献排序方式">
+            <option value="recent">最近添加</option>
+            <option value="year">最新年份</option>
+            <option value="title">标题 A–Z</option>
+          </select>
         </div>
 
         <div id="zotero-collections-wrap" class="zotero-collections-wrap">
           <div class="section-mini-head">
             <span>文集分类</span>
-            <button id="btn-toggle-cols" class="link-btn">折叠</button>
+            <button id="btn-toggle-cols" class="link-btn" type="button">折叠</button>
           </div>
           <div id="zotero-collections-list" class="collections-list"></div>
         </div>
@@ -124,66 +193,113 @@
 
       <!-- Center PDF Viewport -->
       <main id="viewport">
+        <!-- Floating Quick Find Bar (Ctrl+F) -->
+        <div id="find-bar" class="find-bar hidden" role="search" aria-label="文档内查找">
+          <svg viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="8" r="4.6"/><path d="m11.6 11.6 3.1 3.1"/></svg>
+          <input id="find-bar-input" type="text" placeholder="查找当前 PDF 文本 (Enter)…" />
+          <span id="find-bar-count" class="find-count"></span>
+          <button id="find-bar-prev" class="icon-btn" title="上一处 (Shift+Enter)">↑</button>
+          <button id="find-bar-next" class="icon-btn" title="下一处 (Enter)">↓</button>
+          <button id="find-bar-all" class="mini-btn" title="在侧栏查看全部匹配片段">列表</button>
+          <button id="find-bar-close" class="icon-btn" title="关闭 (Esc)">✕</button>
+        </div>
+
         <!-- Welcome Screen -->
         <section id="welcome-view">
           <div class="welcome-hero">
-            <div class="welcome-logo">
-              <span class="welcome-icon">译</span>
-              <span class="welcome-z">Z</span>
+            <div class="welcome-hero-top">
+              <div class="welcome-logo">
+                <span class="welcome-icon">译</span>
+                <span class="welcome-z">Z</span>
+              </div>
+              <div class="welcome-title-col">
+                <h1>文献划词翻译阅读器</h1>
+                <p class="welcome-sub">侧栏学术 PDF 精读 · 鼠标拖选即刻翻译或直接向 AI 提问 · 与 Zotero 7 双向联动</p>
+              </div>
             </div>
-            <h1>文献划词翻译阅读器</h1>
-            <p class="welcome-sub">在侧栏打开 PDF，鼠标拖选任意文字即刻翻译 · 与你的本地 Zotero 文献库双向联动</p>
+
             <div class="welcome-actions">
               <button id="btn-welcome-zotero" class="btn btn-zotero btn-lg">
                 <span class="z-badge">Z</span> 浏览 Zotero 文献库
               </button>
               <button id="btn-welcome-open" class="btn btn-primary btn-lg">
-                打开本地 PDF
+                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6.2A1.7 1.7 0 0 1 4.7 4.5h3.5l1.6 1.8h5.5A1.7 1.7 0 0 1 17 8v6.3a1.7 1.7 0 0 1-1.7 1.7H4.7A1.7 1.7 0 0 1 3 14.3V6.2Z"/></svg>
+                选择本地 PDF
+              </button>
+              <button id="btn-welcome-web-open" class="btn btn-ghost btn-lg" title="使用浏览器内置选择器直接导入 PDF（若系统弹窗被遮挡时优先使用）">
+                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13.5V4.5m0 0-3.2 3.2M10 4.5l3.2 3.2M4 14.5v1a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-1"/></svg>
+                导入文件
               </button>
             </div>
-            <p class="welcome-tip">支持直接拖拽 PDF 文件到此窗口，或在对话中说“打开 Zotero 里关于 XX 的论文”</p>
+
+            <!-- Interactive Quick Dropzone + Path Paste Bar -->
+            <div id="welcome-dropzone" class="welcome-dropzone">
+              <div class="dropzone-hint">
+                <span class="dropzone-badge">拖拽 / 粘贴</span>
+                <span>直接把桌面 PDF 拖进窗口，或粘贴本地文件路径按 Enter 打开（也支持 Ctrl+V）</span>
+              </div>
+              <div class="welcome-path-row">
+                <input id="welcome-path-input" type="text" placeholder='粘贴路径，例如 "C:\Users\...\Desktop\paper.pdf" 或 file:///...' />
+                <button id="btn-welcome-path-open" class="btn btn-ghost" type="button">打开路径</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Desktop & Downloads Quick PDFs -->
+          <div id="welcome-local-wrap" class="welcome-section hidden">
+            <div class="welcome-section-head">
+              <h2>
+                <span class="sec-dot sec-dot-blue"></span>
+                桌面与下载文件夹 PDF（点击直开）
+              </h2>
+              <button id="btn-welcome-refresh-local" class="link-btn" type="button">↻ 刷新列表</button>
+            </div>
+            <div id="welcome-local-list" class="welcome-list"></div>
           </div>
 
           <div id="welcome-zotero-quick" class="welcome-section hidden">
             <div class="welcome-section-head">
-              <h2>Zotero 含 PDF 文献（点击即刻精读）</h2>
-              <button id="btn-welcome-see-all" class="link-btn">查看全部 →</button>
+              <h2>
+                <span class="sec-dot sec-dot-zotero"></span>
+                Zotero 含 PDF 文献
+              </h2>
+              <button id="btn-welcome-see-all" class="link-btn" type="button">查看全部 →</button>
             </div>
             <div id="welcome-zotero-grid" class="welcome-list"></div>
           </div>
 
           <div id="welcome-context-wrap" class="welcome-section hidden">
             <div class="welcome-section-head">
-              <h2>本轮对话 PDF</h2>
+              <h2>
+                <span class="sec-dot sec-dot-ai"></span>
+                本轮对话 PDF
+              </h2>
             </div>
             <div id="welcome-context-list" class="welcome-list"></div>
           </div>
 
           <div id="welcome-recent-wrap" class="welcome-section hidden">
             <div class="welcome-section-head">
-              <h2>最近阅读</h2>
+              <h2>
+                <span class="sec-dot sec-dot-neutral"></span>
+                最近阅读
+              </h2>
             </div>
             <div id="welcome-recent-list" class="welcome-list"></div>
           </div>
         </section>
 
-        <!-- Loading Spinner -->
+        <!-- Loading / Import Progress View -->
         <div id="loading-view" class="hidden">
           <div class="spinner"></div>
           <div id="loading-text">正在加载 PDF 文献…</div>
+          <div id="loading-progress-wrap" class="loading-progress-wrap hidden">
+            <div id="loading-progress-bar" class="loading-progress-bar"></div>
+          </div>
         </div>
 
         <!-- Rendered PDF Pages Stack -->
-        <div id="pages-container" class="hidden"></div>
-
-        <!-- Drag & Drop Overlay -->
-        <div id="drop-overlay" class="hidden">
-          <div class="drop-box">
-            <div class="drop-icon">📄</div>
-            <div class="drop-title">松开鼠标打开 PDF 文献</div>
-            <div class="drop-sub">自动匹配 Zotero 元数据并开启划词翻译</div>
-          </div>
-        </div>
+        <div id="pages-container" class="hidden" data-reading-theme="original"></div>
       </main>
 
       <!-- Collapsible Inspector Drawer (Right on wide view, Bottom on narrow side pane) -->
@@ -204,10 +320,21 @@
         <!-- Tab 1: Highlights & Translations -->
         <div id="insp-pane-highlights" class="insp-pane active">
           <div class="insp-toolbar">
-            <button id="btn-sync-all-zotero" class="mini-btn mini-btn-accent" title="将未同步的划词译文写入 Zotero 笔记">↑ 同步到 Zotero</button>
-            <button id="btn-copy-rich-notes" class="mini-btn" title="复制 Zotero 兼容富文本/Markdown 笔记">📋 复制笔记</button>
-            <button id="btn-export-md" class="mini-btn" title="导出双语 Markdown 文件">⬇ 导出 MD</button>
-            <button id="btn-ai-summarize-notes" class="mini-btn" title="将全部划词笔记发给对话 AI 整理精读总结">✨ AI 整理</button>
+            <button id="btn-sync-all-zotero" class="mini-btn mini-btn-accent" title="将未同步的划词译文写入 Zotero 笔记">↑ 同步 Zotero</button>
+            <button id="btn-copy-rich-notes" class="mini-btn" title="复制 Zotero 兼容富文本/Markdown 笔记">复制笔记</button>
+            <button id="btn-export-md" class="mini-btn" title="导出双语 Markdown 文件">导出 MD</button>
+            <button id="btn-ai-summarize-notes" class="mini-btn mini-btn-ai" title="将全部划词笔记发给对话 AI 整理精读总结">✨ AI 整理</button>
+          </div>
+          <div class="hl-filter-row">
+            <input id="hl-filter-input" type="search" placeholder="筛选已保存的原文、译文或批注…" />
+            <div id="hl-filter-colors" class="hl-filter-colors" title="按高亮颜色筛选">
+              <button type="button" class="filter-dot active" data-filter-color="all" title="全部颜色">全</button>
+              <button type="button" class="filter-dot" data-filter-color="yellow" style="background:#facc15" aria-label="黄色"></button>
+              <button type="button" class="filter-dot" data-filter-color="blue" style="background:#38bdf8" aria-label="蓝色"></button>
+              <button type="button" class="filter-dot" data-filter-color="green" style="background:#4ade80" aria-label="绿色"></button>
+              <button type="button" class="filter-dot" data-filter-color="pink" style="background:#fb7185" aria-label="粉色"></button>
+              <button type="button" class="filter-dot" data-filter-color="purple" style="background:#a78bfa" aria-label="紫色"></button>
+            </div>
           </div>
           <div id="highlights-list" class="insp-scroll"></div>
         </div>
@@ -221,7 +348,7 @@
         <div id="insp-pane-outline" class="insp-pane hidden">
           <div class="pdf-search-bar">
             <input id="pdf-search-input" type="search" placeholder="在当前 PDF 全文搜索关键词 (Enter)…" />
-            <button id="btn-pdf-search-go" class="mini-btn mini-btn-accent">搜索</button>
+            <button id="btn-pdf-search-go" class="mini-btn mini-btn-accent" type="button">搜索</button>
           </div>
           <div id="pdf-search-results" class="search-results hidden"></div>
           <div class="section-mini-head outline-head"><span>文献目录 (Outline)</span></div>
@@ -230,18 +357,33 @@
       </aside>
     </div>
 
-    <!-- Floating Selection Choice Bar (翻译 / 问 AI / 引用) -->
+    <!-- Global Full-App Drag & Drop Overlay (pointer-events: none prevents dragleave flicker!) -->
+    <div id="drop-overlay" class="hidden">
+      <div class="drop-box">
+        <div class="drop-icon">
+          <svg viewBox="0 0 36 36" width="38" height="38" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h12l6 6v20a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/><path d="M21 5v6h6"/><path d="M18 25V16m0 0-3.5 3.5M18 16l3.5 3.5"/></svg>
+        </div>
+        <div class="drop-title">松开鼠标导入 PDF 文献</div>
+        <div class="drop-sub">支持一次拖入多篇 · 自动匹配本地 Zotero 元数据并开启划词翻译</div>
+      </div>
+    </div>
+
+    <!-- Floating Selection Choice Bar (翻译 / 问 AI / 引用 / 复制) -->
     <div id="selection-bar" class="selection-bar hidden" role="toolbar" aria-label="划词操作">
-      <button id="sel-btn-translate" class="sel-bar-btn sel-bar-translate" type="button" title="翻译选中内容">
+      <button id="sel-btn-translate" class="sel-bar-btn sel-bar-translate" type="button" title="翻译选中内容 (快捷键 T)">
         <span class="trigger-icon">译</span> 翻译
       </button>
       <span class="sel-bar-sep"></span>
-      <button id="sel-btn-ask-ai" class="sel-bar-btn sel-bar-ai" type="button" title="针对这段选中的文字直接向当前对话 AI 提问">
+      <button id="sel-btn-ask-ai" class="sel-bar-btn sel-bar-ai" type="button" title="针对选中文字直接向当前对话 AI 提问 (快捷键 A)">
         <span>✨</span> 问 AI
       </button>
       <span class="sel-bar-sep"></span>
-      <button id="sel-btn-quote" class="sel-bar-btn sel-bar-quote" type="button" title="把这段话挂载到聊天输入框上下文（可多段累计）">
+      <button id="sel-btn-quote" class="sel-bar-btn sel-bar-quote" type="button" title="把这段话挂载到聊天输入框上下文（可多段累计，快捷键 Q）">
         <span>📎</span> 引用
+      </button>
+      <span class="sel-bar-sep"></span>
+      <button id="sel-btn-copy" class="sel-bar-btn sel-bar-copy" type="button" title="复制已修复断行和连字符的干净原文 (快捷键 C)">
+        复制
       </button>
     </div>
 
@@ -249,6 +391,7 @@
     <div id="ask-ai-popover" class="ask-ai-popover hidden" role="dialog" aria-label="向 AI 提问">
       <div id="ask-ai-drag-handle" class="pop-header ask-ai-header">
         <div class="ask-ai-title-wrap">
+          <span class="drag-grip" aria-hidden="true">⋮⋮</span>
           <span class="ask-ai-spark">✨</span>
           <strong>向对话 AI 提问</strong>
           <span id="ask-ai-page-badge" class="pop-page-badge">P.1</span>
@@ -265,6 +408,9 @@
           <div id="ask-ai-quote-full" class="pop-source-full"></div>
         </details>
 
+        <div class="ask-ai-chips-head">
+          <span class="muted">快捷学术提问（单击填入 · 双击直接发送）</span>
+        </div>
         <div class="ask-ai-chips">
           <button type="button" class="ask-chip" data-q="请深度解读这段话的核心观点与科学逻辑。">深度解读</button>
           <button type="button" class="ask-chip" data-q="请解释这段内容中的关键专业术语、化学/物理机制或公式含义。">解释术语/机理</button>
@@ -277,19 +423,22 @@
 
         <label id="ask-ai-include-trans-row" class="check-row hidden">
           <input id="ask-ai-include-trans" type="checkbox" checked />
-          <span style="font-size:11.5px;color:var(--text-secondary)">提问时一并附带当前参考译文</span>
+          <span class="check-sub">提问时一并附带当前参考译文</span>
         </label>
 
-        <div id="ask-ai-staged-row" class="ask-ai-staged-row hidden">
-          <span id="ask-ai-staged-text"></span>
-          <button id="ask-ai-clear-staged" type="button" class="link-btn">清空</button>
+        <div id="ask-ai-staged-row" class="ask-ai-staged-box hidden">
+          <div class="ask-ai-staged-head">
+            <span id="ask-ai-staged-text"></span>
+            <button id="ask-ai-clear-staged" type="button" class="link-btn">全部清空</button>
+          </div>
+          <div id="ask-ai-staged-chips" class="ask-ai-staged-chips"></div>
         </div>
       </div>
 
       <div class="pop-footer ask-ai-footer">
         <button id="ask-ai-btn-switch-trans" type="button" class="pop-act-btn" title="切换查看这段话的翻译">译 先看翻译</button>
         <div class="pop-actions">
-          <button id="ask-ai-btn-context" type="button" class="pop-act-btn" title="把选段（与问题草稿）挂载为聊天输入框上下文卡片，可累计多段">📎 加入输入框上下文</button>
+          <button id="ask-ai-btn-context" type="button" class="pop-act-btn" title="把选段挂载为聊天输入框上下文卡片，可累计多段">📎 加入上下文</button>
           <button id="ask-ai-btn-send" type="button" class="pop-act-btn pop-act-ai-solid" title="直接发送到当前对话让 AI 回答 (Enter)">发送给 AI ↵</button>
         </div>
       </div>
@@ -299,6 +448,7 @@
     <div id="translate-popover" class="translate-popover hidden" role="dialog" aria-label="划词翻译">
       <div id="pop-drag-handle" class="pop-header">
         <div class="pop-controls">
+          <span class="drag-grip" aria-hidden="true">⋮⋮</span>
           <select id="pop-lang-select" class="pop-select" title="目标语言">
             <option value="zh-CN">→ 简体中文</option>
             <option value="en">→ English</option>
@@ -324,9 +474,13 @@
         <details id="pop-source-details" class="pop-source-details">
           <summary>
             <span id="pop-source-preview" class="pop-source-preview"></span>
+            <span id="pop-source-len" class="pop-len-badge"></span>
             <span id="pop-page-badge" class="pop-page-badge">P.1</span>
           </summary>
-          <div id="pop-source-full" class="pop-source-full"></div>
+          <div class="pop-source-full-wrap">
+            <div id="pop-source-full" class="pop-source-full"></div>
+            <button id="pop-btn-copy-orig" type="button" class="link-btn pop-copy-orig-btn">复制清洗后原文</button>
+          </div>
         </details>
 
         <div id="pop-loading" class="pop-loading hidden">
@@ -356,7 +510,7 @@
           <button class="color-dot" data-color="purple" style="background:#a78bfa" aria-label="紫色"></button>
         </div>
         <div class="pop-actions">
-          <button id="pop-btn-note" class="pop-act-btn" title="添加批注">✎</button>
+          <button id="pop-btn-note" class="pop-act-btn" title="添加个人批注">批注</button>
           <button id="pop-btn-copy" class="pop-act-btn" title="复制译文">复制</button>
           <button id="pop-btn-highlight" class="pop-act-btn pop-act-primary" title="在 PDF 上高亮并保存译文">高亮保存</button>
           <button id="pop-btn-zotero" class="pop-act-btn pop-act-zotero hidden" title="高亮并直接写入 Zotero 笔记">存 Zotero</button>
@@ -370,7 +524,7 @@
     <div id="settings-backdrop" class="modal-backdrop hidden">
       <div class="modal-card" role="dialog" aria-label="设置">
         <div class="modal-head">
-          <h2>翻译引擎与 Zotero 联动设置</h2>
+          <h2>翻译引擎、阅读体验与 Zotero 联动设置</h2>
           <button id="btn-settings-close" class="icon-btn">✕</button>
         </div>
         <div class="modal-body">
@@ -399,7 +553,7 @@
             <div class="set-checks">
               <label class="check-row">
                 <input id="set-auto-translate" type="checkbox" />
-                <span>划词后直接弹出翻译（取消勾选则默认弹出「翻译 / 问 AI / 引用」选择条，推荐）</span>
+                <span>划词后直接弹出翻译（取消勾选则默认弹出「翻译 / 问 AI / 引用 / 复制」选择条，推荐）</span>
               </label>
               <label class="check-row">
                 <input id="set-clean-pdf" type="checkbox" />
@@ -452,7 +606,7 @@
             </label>
             <label class="set-field">
               <span>自定义学术翻译 Prompt（可选，留空使用内置科研精翻提示词）</span>
-              <textarea id="set-llm-prompt" rows="2" placeholder="例如：请翻译为简体中文，保留所有有机光伏/化学专业缩写（如 PCE、VOC、JSC、FF、LBL）…"></textarea>
+              <textarea id="set-llm-prompt" rows="2" placeholder="例如：请翻译为简体中文，保留所有专业英文缩写、化学式与公式…"></textarea>
             </label>
           </div>
 
