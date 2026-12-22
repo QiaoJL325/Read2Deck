@@ -987,6 +987,29 @@ try {
   assert.equal(freshDoc1?.currentSessionHighlightCount, 1);
   assert.equal(oldDoc2?.isHistoricalOnly, true, 'Untouched previous paper must remain historical-only');
 
+  // Verify fresh empty open_pdf_translator({}) ALSO resets Studio session even without SessionStart hook
+  await new Promise((r) => setTimeout(r, 15));
+  const freshOpenReset = await client.callTool({
+    name: 'open_pdf_translator',
+    arguments: {},
+  });
+  assert.equal(freshOpenReset.structuredContent.resetToWelcome, true);
+  assert.equal(
+    freshOpenReset.structuredContent.highlightedPaperCount,
+    0,
+    'Fresh empty open_pdf_translator({}) must reset active highlightedPaperCount to 0',
+  );
+  const afterOpenList = await client.callTool({
+    name: 'reader_studio_list_papers',
+    arguments: { includeZoteroAnnotatedPapers: false },
+  });
+  const histDoc1AfterOpen = afterOpenList.structuredContent.papers.find((p) => p.docId === doc.docId);
+  assert.equal(
+    histDoc1AfterOpen?.isHistoricalOnly,
+    true,
+    'Fresh empty open_pdf_translator({}) must demote prior highlights to historical-only',
+  );
+
   // Verify SessionStart hook also resets studio-references.json & studioResetAt
   await new Promise((r) => setTimeout(r, 15));
   const { execFileSync } = await import('node:child_process');

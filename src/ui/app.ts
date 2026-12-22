@@ -948,6 +948,7 @@ async function closeAllTabs(): Promise<void> {
   void callToolJson('reader_close_pdf', {}).catch(() => {});
   renderHighlightsTab();
   renderZoteroDetailTab();
+  updateTopbarAndRibbon();
   showWelcomeView();
   showToast('已关闭全部打开的文献');
 }
@@ -4257,6 +4258,7 @@ function renderStudioPapersList(): void {
 
 function clearStudioTransientUi(): void {
   studioLastResult = null;
+  studioPapers = [];
   studioResultEmpty.classList.remove('hidden');
   studioResultContent.classList.add('hidden');
   studioResultBanner.textContent = '';
@@ -6679,6 +6681,7 @@ async function resetToWelcomeHome(): Promise<void> {
 
   renderHighlightsTab();
   renderZoteroDetailTab();
+  updateTopbarAndRibbon();
   showWelcomeView();
 }
 

@@ -353,8 +353,10 @@ registerAppTool(
       }
     } else if (!errorMsg) {
       // Fresh empty launch (e.g. new conversation / sidebar open): always return to the original Welcome Hub
-      // instead of auto-reopening a PDF left over from a previous conversation.
+      // and reset the Studio session (clearing stored references and demoting prior highlights to historical)
+      // instead of relying solely on host SessionStart hooks.
       store.clearActivePdf();
+      store.resetStudioSession();
       initialPath = null;
       resetToWelcome = true;
     }
