@@ -2220,10 +2220,12 @@ server.registerTool(
   'reader_get_context_docs',
   {
     description: 'App-only: refresh recent PDFs, conversation PDFs, and Zotero status.',
-    inputSchema: {},
+    inputSchema: {
+      forceRefresh: z.boolean().optional(),
+    },
     _meta: APP_ONLY_META,
   },
-  async () => {
+  async ({ forceRefresh }) => {
     const settings = store.getSettings();
     const zoteroStatus = await zotero.getStatus(settings);
     return {
@@ -2232,7 +2234,7 @@ server.registerTool(
         activePath: store.getActivePath() ?? null,
         recentFiles: store.listRecentPdfs(),
         contextPdfs: store.discoverContextPdfs(),
-        localPdfs: store.discoverQuickLocalPdfs(),
+        localPdfs: store.discoverQuickLocalPdfs({ forceRefreshDirs: Boolean(forceRefresh) }),
         highlightedPaperCount: store.listAllHighlightFiles().length,
         history: store.listHistory(),
         zoteroStatus,

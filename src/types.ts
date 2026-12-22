@@ -87,9 +87,15 @@ export interface ContextPdfEntry {
 export interface LocalQuickPdfEntry {
   path: string;
   fileName: string;
+  folderKind?: 'desktop' | 'downloads';
   folderLabel: string;
+  subFolder?: string;
+  isShortcut?: boolean;
+  oversized?: boolean;
   size: number;
   mtimeMs: number;
+  modifiedMs?: number;
+  addedMs?: number;
   highlightCount: number;
 }
 

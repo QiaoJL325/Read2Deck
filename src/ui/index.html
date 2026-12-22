@@ -316,6 +316,15 @@
                 <button id="btn-welcome-see-all" class="link-btn hidden" type="button">查看全部 →</button>
               </div>
             </div>
+            <div id="welcome-local-bar" class="welcome-local-bar hidden">
+              <div id="welcome-local-scopes" class="local-scope-pills">
+                <button type="button" class="scope-pill active" data-local-scope="all">全部</button>
+                <button type="button" class="scope-pill" data-local-scope="desktop">桌面</button>
+                <button type="button" class="scope-pill" data-local-scope="downloads">下载</button>
+                <button type="button" class="scope-pill hidden" data-local-scope="subfolders" id="welcome-scope-subfolders">子文件夹</button>
+              </div>
+              <input id="welcome-local-filter" class="local-filter-input" type="search" placeholder="筛选文件名…" />
+            </div>
             <div id="welcome-tab-list" class="welcome-flat-list"></div>
           </div>
         </section>
@@ -802,7 +811,15 @@
                   <input id="studio-local-path-input" type="text" placeholder="粘贴本地 PDF 路径，或直接从桌面拖入弹窗…" />
                   <button id="studio-local-path-add" type="button" class="mini-btn">添加</button>
                 </div>
-                <div class="studio-ref-picker-status">桌面与下载文件夹 PDF</div>
+                <div class="welcome-local-bar studio-local-bar">
+                  <div id="studio-local-scopes" class="local-scope-pills">
+                    <button type="button" class="scope-pill active" data-studio-local-scope="all">全部</button>
+                    <button type="button" class="scope-pill" data-studio-local-scope="desktop">桌面</button>
+                    <button type="button" class="scope-pill" data-studio-local-scope="downloads">下载</button>
+                    <button type="button" class="scope-pill hidden" data-studio-local-scope="subfolders" id="studio-scope-subfolders">子文件夹</button>
+                  </div>
+                  <input id="studio-local-filter" class="local-filter-input" type="search" placeholder="筛选文件名…" />
+                </div>
                 <div id="studio-local-list" class="studio-ref-picker-list"></div>
               </div>
             </div>

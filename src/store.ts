@@ -411,37 +411,118 @@ export class ReaderStore {
     return out.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20);
   }
 
-  discoverQuickLocalPdfs(limit = 16): LocalQuickPdfEntry[] {
+  discoverQuickLocalPdfs(
+    options: number | { limit?: number; includeSubfolders?: boolean; forceRefreshDirs?: boolean } = {},
+  ): LocalQuickPdfEntry[] {
     if (process.env.ZOTERO_PDF_TRANSLATOR_DISABLE_DESKTOP_SCAN === '1') return [];
-    const dirs = resolveQuickScanDirs();
+    const opts = typeof options === 'number' ? { limit: options } : options;
+    const limit = opts.limit ?? 240;
+    const includeSubfolders = opts.includeSubfolders ?? true;
+    const dirs = resolveQuickScanDirs(Boolean(opts.forceRefreshDirs));
     const out: LocalQuickPdfEntry[] = [];
     const seen = new Set<string>();
+    const now = Date.now();
+    const SKIP_SUBDIRS = new Set([
+      'node_modules',
+      '.git',
+      '.vscode',
+      '.idea',
+      '__pycache__',
+      '$recycle.bin',
+      'system volume information',
+    ]);
 
-    for (const { dir, label } of dirs) {
+    const recordPdfFile = (
+      fullPath: string,
+      displayFileName: string,
+      kind: 'desktop' | 'downloads',
+      baseLabel: string,
+      subFolder?: string,
+      isShortcut?: boolean,
+    ) => {
+      let canonical = fullPath;
+      try {
+        canonical = fs.realpathSync.native(fullPath);
+      } catch {
+        canonical = path.resolve(fullPath);
+      }
+      const key = process.platform === 'win32' ? canonical.toLowerCase() : canonical;
+      if (seen.has(key)) return;
+      try {
+        const st = fs.statSync(canonical);
+        if (!st.isFile() || st.size <= 0) return;
+        seen.add(key);
+        const modifiedMs = st.mtimeMs > 0 && st.mtimeMs <= now + 86_400_000 ? st.mtimeMs : 0;
+        const addedMs = st.birthtimeMs > 0 && st.birthtimeMs <= now + 86_400_000 ? st.birthtimeMs : 0;
+        const effectiveMs = Math.max(modifiedMs, addedMs) || st.mtimeMs || now;
+        const hl = this.loadHighlights(computeDocId(canonical));
+        out.push({
+          path: canonical,
+          fileName: displayFileName,
+          folderKind: kind,
+          folderLabel: subFolder ? `${baseLabel} / ${subFolder}` : baseLabel,
+          subFolder,
+          isShortcut: isShortcut || undefined,
+          oversized: st.size > MAX_PDF_BYTES ? true : undefined,
+          size: st.size,
+          mtimeMs: effectiveMs,
+          modifiedMs: modifiedMs || undefined,
+          addedMs: addedMs || undefined,
+          highlightCount: hl?.highlights.length ?? 0,
+        });
+      } catch {
+        // ignore unreadable file or broken symlink
+      }
+    };
+
+    const isIgnoredName = (name: string): boolean => {
+      if (!name || name.startsWith('.') || name.startsWith('~$')) return true;
+      const lower = name.toLowerCase();
+      if (lower.endsWith('.crdownload') || lower.endsWith('.part') || lower.endsWith('.tmp')) return true;
+      return false;
+    };
+
+    let scannedSubdirs = 0;
+    const MAX_SUBDIRS_TOTAL = 80;
+    const MAX_PER_SUBDIR = 60;
+
+    for (const { dir, kind, label } of dirs) {
       try {
         if (!fs.existsSync(dir)) continue;
         const entries = fs.readdirSync(dir, { withFileTypes: true });
         for (const entry of entries) {
-          if (!entry.isFile()) continue;
-          if (entry.name.startsWith('.') || !entry.name.toLowerCase().endsWith('.pdf')) continue;
+          if (isIgnoredName(entry.name)) continue;
+          const lower = entry.name.toLowerCase();
           const full = path.join(dir, entry.name);
-          const key = process.platform === 'win32' ? full.toLowerCase() : full;
-          if (seen.has(key)) continue;
-          try {
-            const st = fs.statSync(full);
-            if (!st.isFile() || st.size <= 0 || st.size > MAX_PDF_BYTES) continue;
-            seen.add(key);
-            const hl = this.loadHighlights(computeDocId(full));
-            out.push({
-              path: full,
-              fileName: entry.name,
-              folderLabel: label,
-              size: st.size,
-              mtimeMs: st.mtimeMs,
-              highlightCount: hl?.highlights.length ?? 0,
-            });
-          } catch {
-            // ignore unreadable file
+
+          if ((entry.isFile() || entry.isSymbolicLink()) && lower.endsWith('.pdf')) {
+            recordPdfFile(full, entry.name, kind, label);
+          } else if (process.platform === 'win32' && entry.isFile() && lower.endsWith('.lnk')) {
+            const targetPdf = tryExtractLnkPdfTarget(full);
+            if (targetPdf) {
+              recordPdfFile(targetPdf, path.basename(targetPdf), kind, label, undefined, true);
+            }
+          } else if (
+            includeSubfolders &&
+            entry.isDirectory() &&
+            scannedSubdirs < MAX_SUBDIRS_TOTAL &&
+            !SKIP_SUBDIRS.has(lower)
+          ) {
+            scannedSubdirs += 1;
+            try {
+              const subEntries = fs.readdirSync(full, { withFileTypes: true });
+              let subCount = 0;
+              for (const sub of subEntries) {
+                if (subCount >= MAX_PER_SUBDIR) break;
+                if (isIgnoredName(sub.name)) continue;
+                if (!(sub.isFile() || sub.isSymbolicLink())) continue;
+                if (!sub.name.toLowerCase().endsWith('.pdf')) continue;
+                recordPdfFile(path.join(full, sub.name), sub.name, kind, label, entry.name);
+                subCount += 1;
+              }
+            } catch {
+              // ignore unreadable subdirectory
+            }
           }
         }
       } catch {
@@ -449,7 +530,15 @@ export class ReaderStore {
       }
     }
 
-    return out.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, limit);
+    // Keep top-level Desktop & Downloads PDFs prioritized when capping total volume,
+    // while sorting each tier accurately by effective recent timestamp (max of modified & added).
+    const topLevel = out.filter((f) => !f.subFolder).sort((a, b) => b.mtimeMs - a.mtimeMs);
+    const subLevel = out.filter((f) => Boolean(f.subFolder)).sort((a, b) => b.mtimeMs - a.mtimeMs);
+    const topBudget = Math.min(topLevel.length, limit);
+    const subBudget = Math.max(0, limit - topBudget);
+    return [...topLevel.slice(0, topBudget), ...subLevel.slice(0, subBudget)].sort(
+      (a, b) => b.mtimeMs - a.mtimeMs,
+    );
   }
 
   private getHighlightsFilePath(docId: string): string {
@@ -879,7 +968,105 @@ export class ReaderStore {
   }
 }
 
-let cachedQuickScanDirs: Array<{ dir: string; label: string }> | null = null;
+interface QuickScanDir {
+  dir: string;
+  kind: 'desktop' | 'downloads';
+  label: string;
+}
+
+let cachedQuickScanDirs: QuickScanDir[] | null = null;
+let cachedQuickScanDirsAt = 0;
+const QUICK_SCAN_DIRS_TTL_MS = 60_000;
+
+function expandWindowsEnvVars(raw: string): string {
+  const envMap = new Map<string, string>();
+  for (const [k, v] of Object.entries(process.env)) {
+    if (typeof v === 'string') envMap.set(k.toUpperCase(), v);
+  }
+  return raw.replace(/%([^%]+)%/g, (m, varName: string) => {
+    const val = envMap.get(varName.toUpperCase());
+    return val !== undefined ? val : m;
+  });
+}
+
+function queryWindowsUserShellFolders(): { desktop?: string; downloads?: string; localDownloads?: string } {
+  try {
+    const out = execFileSync(
+      'reg.exe',
+      ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders'],
+      { encoding: 'utf8', windowsHide: true, timeout: 1500 },
+    );
+    const result: { desktop?: string; downloads?: string; localDownloads?: string } = {};
+    for (const line of out.split(/\r?\n/)) {
+      const m = line.match(/^\s*(\S+)\s+REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/i);
+      if (!m) continue;
+      const name = m[1].toLowerCase();
+      const val = expandWindowsEnvVars(m[2].trim());
+      if (!val) continue;
+      if (name === 'desktop') result.desktop = val;
+      else if (name === '{374de290-123f-4565-9164-39c4925e467b}') result.downloads = val;
+      else if (name === '{7d83ee9b-2244-4e70-b1f5-5393042af1e4}') result.localDownloads = val;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function tryExtractLnkPdfTarget(lnkPath: string): string | null {
+  try {
+    const st = fs.statSync(lnkPath);
+    if (!st.isFile() || st.size < 76 || st.size > 65_536) return null;
+    const buf = fs.readFileSync(lnkPath);
+    // Windows ShellLink binary magic: 0x0000004C
+    if (buf.readUInt32LE(0) !== 0x4c) return null;
+
+    const candidates: string[] = [];
+    const utf16 = buf.toString('utf16le');
+    const latin = buf.toString('latin1');
+    const re = /[A-Za-z]:\\[^\x00-\x1f"<>|*?\r\n]{1,260}\.pdf\b/gi;
+    for (const text of [utf16, latin]) {
+      for (const m of text.match(re) ?? []) {
+        if (!candidates.includes(m)) candidates.push(m);
+      }
+    }
+    for (const cand of candidates) {
+      const resolved = path.resolve(cand);
+      if (!resolved.toLowerCase().endsWith('.pdf')) continue;
+      try {
+        if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+          return resolved;
+        }
+      } catch {
+        // ignore invalid candidate
+      }
+    }
+  } catch {
+    // ignore unreadable shortcut
+  }
+  return null;
+}
+
+function readLinuxXdgUserDirs(home: string): { desktop?: string; downloads?: string } {
+  const cfgPath = path.join(home, '.config', 'user-dirs.dirs');
+  try {
+    if (!fs.existsSync(cfgPath)) return {};
+    const raw = fs.readFileSync(cfgPath, 'utf8');
+    const out: { desktop?: string; downloads?: string } = {};
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const m = trimmed.match(/^(XDG_DESKTOP_DIR|XDG_DOWNLOAD_DIR)=["']?(.+?)["']?$/);
+      if (!m) continue;
+      const expanded = m[2].replace(/^\$HOME(?=\/|$)/, home);
+      if (m[1] === 'XDG_DESKTOP_DIR') out.desktop = expanded;
+      else if (m[1] === 'XDG_DOWNLOAD_DIR') out.downloads = expanded;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 function runPowerShellEncoded(script: string, timeoutMs = 180_000): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -899,60 +1086,87 @@ function runPowerShellEncoded(script: string, timeoutMs = 180_000): Promise<stri
   });
 }
 
-function resolveQuickScanDirs(): Array<{ dir: string; label: string }> {
-  if (cachedQuickScanDirs) return cachedQuickScanDirs;
+function resolveQuickScanDirs(forceRefresh = false): QuickScanDir[] {
+  const overrideRaw = process.env.ZOTERO_PDF_TRANSLATOR_QUICK_SCAN_DIRS?.trim();
+  if (overrideRaw) {
+    try {
+      const parsed = JSON.parse(overrideRaw) as Array<{
+        dir: string;
+        kind?: 'desktop' | 'downloads';
+        label?: string;
+      }>;
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter((x) => x && typeof x.dir === 'string' && fs.existsSync(x.dir))
+          .map((x) => ({
+            dir: path.resolve(x.dir),
+            kind: x.kind === 'downloads' ? 'downloads' : 'desktop',
+            label: x.label || (x.kind === 'downloads' ? '下载' : '桌面'),
+          }));
+      }
+    } catch {
+      // ignore invalid override JSON
+    }
+  }
+
+  const now = Date.now();
+  if (!forceRefresh && cachedQuickScanDirs && now - cachedQuickScanDirsAt < QUICK_SCAN_DIRS_TTL_MS) {
+    return cachedQuickScanDirs;
+  }
+
   const home = os.homedir();
-  const candidates: Array<{ dir: string; label: string }> = [];
+  const candidates: QuickScanDir[] = [];
   const seen = new Set<string>();
-  const addDir = (dir: string | undefined | null, label: string) => {
+  const addDir = (dir: string | undefined | null, kind: 'desktop' | 'downloads', label: string) => {
     if (!dir) return;
-    const resolved = path.resolve(dir);
+    let resolved = path.resolve(dir);
+    if (!fs.existsSync(resolved)) return;
+    try {
+      resolved = fs.realpathSync.native(resolved);
+    } catch {
+      // keep resolved path
+    }
     const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
     if (seen.has(key)) return;
-    if (fs.existsSync(resolved)) {
-      seen.add(key);
-      candidates.push({ dir: resolved, label });
-    }
+    seen.add(key);
+    candidates.push({ dir: resolved, kind, label });
   };
 
   if (process.platform === 'win32') {
-    try {
-      const script = `
-$ProgressPreference = 'SilentlyContinue'
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$desktop = [Environment]::GetFolderPath('Desktop')
-$downloads = $null
-try {
-  $shell = New-Object -ComObject Shell.Application
-  $downloads = $shell.NameSpace('shell:Downloads').Self.Path
-} catch {}
-[Console]::Out.Write((ConvertTo-Json -InputObject @{ desktop = $desktop; downloads = $downloads } -Compress))
-`;
-      const encoded = Buffer.from(script, 'utf16le').toString('base64');
-      const raw = execFileSync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-        { encoding: 'utf8', windowsHide: true, timeout: 3000 },
-      )
-        .replace(/^\uFEFF/, '')
-        .trim();
-      if (raw) {
-        const parsed = JSON.parse(raw) as { desktop?: string; downloads?: string };
-        addDir(parsed.desktop, '桌面');
-        addDir(parsed.downloads, '下载');
-      }
-    } catch {
-      // fall through to standard paths
+    const regDirs = queryWindowsUserShellFolders();
+    addDir(regDirs.desktop, 'desktop', '桌面');
+    addDir(regDirs.downloads, 'downloads', '下载');
+    addDir(regDirs.localDownloads, 'downloads', '下载');
+
+    addDir(path.join(home, 'Desktop'), 'desktop', '桌面');
+    for (const odRoot of [
+      process.env.OneDrive,
+      process.env.OneDriveConsumer,
+      process.env.OneDriveCommercial,
+      path.join(home, 'OneDrive'),
+    ]) {
+      if (!odRoot) continue;
+      addDir(path.join(odRoot, 'Desktop'), 'desktop', '桌面');
+      addDir(path.join(odRoot, '桌面'), 'desktop', '桌面');
+      addDir(path.join(odRoot, 'Downloads'), 'downloads', '下载');
     }
-    addDir(path.join(home, 'Desktop'), '桌面');
-    addDir(path.join(home, 'OneDrive', 'Desktop'), '桌面');
-    addDir(path.join(home, 'Downloads'), '下载');
+    if (process.env.PUBLIC) {
+      addDir(path.join(process.env.PUBLIC, 'Desktop'), 'desktop', '桌面');
+    }
+    addDir(path.join(home, 'Downloads'), 'downloads', '下载');
+  } else if (process.platform === 'linux') {
+    const xdg = readLinuxXdgUserDirs(home);
+    addDir(xdg.desktop, 'desktop', '桌面');
+    addDir(xdg.downloads, 'downloads', '下载');
+    addDir(path.join(home, 'Desktop'), 'desktop', '桌面');
+    addDir(path.join(home, 'Downloads'), 'downloads', '下载');
   } else {
-    addDir(path.join(home, 'Desktop'), '桌面');
-    addDir(path.join(home, 'Downloads'), '下载');
+    addDir(path.join(home, 'Desktop'), 'desktop', '桌面');
+    addDir(path.join(home, 'Downloads'), 'downloads', '下载');
   }
 
   cachedQuickScanDirs = candidates;
+  cachedQuickScanDirsAt = now;
   return candidates;
 }
 

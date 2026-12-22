@@ -223,11 +223,37 @@ function createMockZoteroLibrary(zoteroDir) {
 const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zpt-e2e-data-'));
 const tmpZoteroDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zpt-e2e-zotero-'));
 const tmpUploadCopyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zpt-e2e-upload-'));
+const tmpQuickDesktopDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zpt-e2e-desktop-'));
+const tmpQuickDownloadsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zpt-e2e-downloads-'));
+
+// Populate isolated mock Desktop & Downloads directories (incl. subfolder & ignored temp files)
+const desktopOldMtimeNewFile = path.join(tmpQuickDesktopDir, 'RecentCopy_OldMtime.pdf');
+createMinimalValidPdf(desktopOldMtimeNewFile);
+// Backdate mtime by 20 days while birthtime stays "now" — verifies max(mtime, birthtime) ordering
+const twentyDaysAgo = new Date(Date.now() - 20 * 86_400_000);
+fs.utimesSync(desktopOldMtimeNewFile, twentyDaysAgo, twentyDaysAgo);
+fs.writeFileSync(path.join(tmpQuickDesktopDir, '~$temp_lock.pdf'), '%PDF-1.4\n', 'utf8');
+fs.writeFileSync(path.join(tmpQuickDesktopDir, '.hidden.pdf'), '%PDF-1.4\n', 'utf8');
+const desktopSubDir = path.join(tmpQuickDesktopDir, 'ChemCourse');
+fs.mkdirSync(desktopSubDir, { recursive: true });
+createMinimalValidPdf(path.join(desktopSubDir, 'Lecture_01.pdf'));
+const downloadsPdf = path.join(tmpQuickDownloadsDir, 'Paper_Downloaded.pdf');
+createMinimalValidPdf(downloadsPdf);
+const tenDaysAgo = new Date(Date.now() - 10 * 86_400_000);
+fs.utimesSync(downloadsPdf, tenDaysAgo, tenDaysAgo);
+fs.writeFileSync(path.join(tmpQuickDownloadsDir, 'partial.pdf.crdownload'), '%PDF-1.4\n', 'utf8');
 
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [serverEntry, `--data-dir=${tmpDataDir}`],
-  env: { ...process.env, ZPT_NO_AUTO_BROWSER: '1' },
+  env: {
+    ...process.env,
+    ZPT_NO_AUTO_BROWSER: '1',
+    ZOTERO_PDF_TRANSLATOR_QUICK_SCAN_DIRS: JSON.stringify([
+      { dir: tmpQuickDesktopDir, kind: 'desktop', label: '桌面' },
+      { dir: tmpQuickDownloadsDir, kind: 'downloads', label: '下载' },
+    ]),
+  },
   stderr: 'pipe',
 });
 const client = new Client({ name: 'zpt-e2e-test', version: '1.3.0' });
@@ -266,6 +292,8 @@ try {
   assert.ok(html.includes('id="prefs-act-expand"'), 'Codex inline-to-fullscreen expand menu item must be present');
   assert.ok(html.includes('id="prefs-act-web-popout"'), 'Browser companion popout menu item must be present');
   assert.ok(html.includes('id="welcome-hub-panel"'), 'Unified tabbed welcome hub must be present');
+  assert.ok(html.includes('id="welcome-local-bar"'), 'Desktop/Downloads filter & search bar must be present');
+  assert.ok(html.includes('id="studio-local-scopes"'), 'Studio Desktop/Downloads scope bar must be present');
   assert.ok(html.includes('id="btn-insp-export-menu"'), 'Consolidated inspector export menu must be present');
   assert.ok(html.includes('id="find-bar"'), 'Floating quick find bar must be present');
   assert.ok(html.includes('id="hl-filter-input"'), 'Highlights filter input must be present');
@@ -572,7 +600,31 @@ try {
     arguments: { path: up1.structuredContent.path },
   });
   assert.ok(!rmRecentRes.structuredContent.recentFiles.some((r) => r.path === up1.structuredContent.path));
-  console.log('   OK: Content-hashed upload dedup, Chinese filename preservation, quoted/URI open, readingTheme & remove_recent verified');
+
+  // Accurate Desktop & Downloads PDF scanner verification (folderKind, subfolder, temp ignore, forceRefresh)
+  const ctxDocsRes = await client.callTool({
+    name: 'reader_get_context_docs',
+    arguments: { forceRefresh: true },
+  });
+  const scannedLocal = ctxDocsRes.structuredContent.localPdfs || [];
+  assert.equal(scannedLocal.length, 3, `Expected exactly 3 valid PDFs (ignoring temp/hidden), got ${scannedLocal.length}`);
+  const deskItem = scannedLocal.find((f) => f.fileName === 'RecentCopy_OldMtime.pdf');
+  const dlItem = scannedLocal.find((f) => f.fileName === 'Paper_Downloaded.pdf');
+  const subItem = scannedLocal.find((f) => f.fileName === 'Lecture_01.pdf');
+  assert.equal(deskItem?.folderKind, 'desktop');
+  assert.equal(deskItem?.subFolder, undefined);
+  assert.equal(dlItem?.folderKind, 'downloads');
+  assert.equal(subItem?.folderKind, 'desktop');
+  assert.equal(subItem?.subFolder, 'ChemCourse');
+  assert.equal(subItem?.folderLabel, '桌面 / ChemCourse');
+  // On filesystems supporting birthtime (Windows/macOS/ext4), newly copied old-mtime file must use birthtimeMs > modifiedMs
+  if (deskItem?.addedMs && deskItem.addedMs > tenDaysAgo.getTime()) {
+    assert.ok(
+      deskItem.mtimeMs >= deskItem.addedMs && deskItem.modifiedMs < tenDaysAgo.getTime(),
+      `Effective timestamp must use max(mtimeMs, birthtimeMs): got mtimeMs=${deskItem.mtimeMs}, addedMs=${deskItem.addedMs}, modifiedMs=${deskItem.modifiedMs}`,
+    );
+  }
+  console.log('   OK: Content-hashed upload dedup, Chinese filename, quoted/URI open, readingTheme, remove_recent & Desktop/Downloads scanner verified');
 
   console.log('9. Testing v1.3.0 Multi-Paper Group Meeting PPTX & Structured Notes Studio (both UI tool & AI customPlan tool)...');
   const tmpExportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zpt-e2e-export-'));
@@ -1013,4 +1065,6 @@ try {
   fs.rmSync(tmpDataDir, { recursive: true, force: true });
   fs.rmSync(tmpZoteroDir, { recursive: true, force: true });
   fs.rmSync(tmpUploadCopyDir, { recursive: true, force: true });
+  fs.rmSync(tmpQuickDesktopDir, { recursive: true, force: true });
+  fs.rmSync(tmpQuickDownloadsDir, { recursive: true, force: true });
 }

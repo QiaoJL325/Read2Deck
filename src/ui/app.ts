@@ -252,6 +252,10 @@ const btnWelcomeStudio = $<HTMLButtonElement>('btn-welcome-studio');
 const welcomePathInput = $<HTMLInputElement>('welcome-path-input');
 const btnWelcomePathOpen = $<HTMLButtonElement>('btn-welcome-path-open');
 const welcomeTabContext = $<HTMLButtonElement>('welcome-tab-context');
+const welcomeLocalBar = $<HTMLDivElement>('welcome-local-bar');
+const welcomeLocalScopes = $<HTMLDivElement>('welcome-local-scopes');
+const welcomeScopeSubfolders = $<HTMLButtonElement>('welcome-scope-subfolders');
+const welcomeLocalFilter = $<HTMLInputElement>('welcome-local-filter');
 const welcomeTabList = $<HTMLDivElement>('welcome-tab-list');
 const btnWelcomeRefreshLocal = $<HTMLButtonElement>('btn-welcome-refresh-local');
 const btnWelcomeSeeAll = $<HTMLButtonElement>('btn-welcome-see-all');
@@ -402,6 +406,9 @@ const studioLocalWebPick = $<HTMLButtonElement>('studio-local-web-pick');
 const studioLocalUploadStatus = $<HTMLSpanElement>('studio-local-upload-status');
 const studioLocalPathInput = $<HTMLInputElement>('studio-local-path-input');
 const studioLocalPathAdd = $<HTMLButtonElement>('studio-local-path-add');
+const studioLocalScopes = $<HTMLDivElement>('studio-local-scopes');
+const studioScopeSubfolders = $<HTMLButtonElement>('studio-scope-subfolders');
+const studioLocalFilter = $<HTMLInputElement>('studio-local-filter');
 const studioLocalList = $<HTMLDivElement>('studio-local-list');
 const studioPapersList = $<HTMLDivElement>('studio-papers-list');
 const studioTitleInput = $<HTMLInputElement>('studio-title');
@@ -487,8 +494,14 @@ let openTabs: OpenTab[] = [];
 let pickingInFlight = false;
 let highlightedPaperCount = 0;
 let activeOpenMenuTab: 'local' | 'recent' = 'local';
+type LocalFolderScope = 'all' | 'desktop' | 'downloads' | 'subfolders';
 let activeWelcomeTab: 'local' | 'zotero' | 'recent' | 'context' = 'local';
 let welcomeTabUserChosen = false;
+let welcomeLocalScope: LocalFolderScope = 'all';
+let welcomeLocalQuery = '';
+let studioLocalScope: LocalFolderScope = 'all';
+let studioLocalQuery = '';
+let lastLocalAutoRefreshAt = 0;
 
 // Multi-Paper Group Meeting PPT & Structured Notes Studio State
 let studioPapers: StudioPaperSummary[] = [];
@@ -621,7 +634,8 @@ function formatFileSize(bytes: number): string {
 }
 
 function formatRelativeTime(ms: number): string {
-  const diff = Math.max(0, Date.now() - ms);
+  const now = new Date();
+  const diff = Math.max(0, now.getTime() - ms);
   const mins = Math.floor(diff / 60_000);
   if (mins < 2) return '刚刚';
   if (mins < 60) return `${mins} 分钟前`;
@@ -630,7 +644,105 @@ function formatRelativeTime(ms: number): string {
   const days = Math.floor(hrs / 24);
   if (days < 30) return `${days} 天前`;
   const d = new Date(ms);
+  if (d.getFullYear() !== now.getFullYear()) {
+    return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+  }
   return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+function resolveLocalKind(f: LocalQuickPdfEntry): 'desktop' | 'downloads' {
+  if (f.folderKind === 'desktop' || f.folderKind === 'downloads') return f.folderKind;
+  return f.folderLabel.startsWith('下载') ? 'downloads' : 'desktop';
+}
+
+function getLocalPdfStats(items: LocalQuickPdfEntry[]): {
+  desktopTop: number;
+  downloadsTop: number;
+  allTop: number;
+  subfolders: number;
+} {
+  let desktopTop = 0;
+  let downloadsTop = 0;
+  let subfolders = 0;
+  for (const f of items) {
+    if (f.subFolder) {
+      subfolders += 1;
+    } else if (resolveLocalKind(f) === 'downloads') {
+      downloadsTop += 1;
+    } else {
+      desktopTop += 1;
+    }
+  }
+  return { desktopTop, downloadsTop, allTop: desktopTop + downloadsTop, subfolders };
+}
+
+function filterLocalPdfEntries(
+  items: LocalQuickPdfEntry[],
+  scope: LocalFolderScope,
+  rawQuery: string,
+): LocalQuickPdfEntry[] {
+  const q = rawQuery.trim().toLowerCase();
+  return items.filter((f) => {
+    const kind = resolveLocalKind(f);
+    const isSub = Boolean(f.subFolder);
+    if (q) {
+      const hit =
+        f.fileName.toLowerCase().includes(q) ||
+        f.folderLabel.toLowerCase().includes(q) ||
+        (f.subFolder?.toLowerCase().includes(q) ?? false);
+      if (!hit) return false;
+      if (scope === 'desktop') return kind === 'desktop';
+      if (scope === 'downloads') return kind === 'downloads';
+      if (scope === 'subfolders') return isSub;
+      return true;
+    }
+    if (scope === 'all') return !isSub;
+    if (scope === 'desktop') return !isSub && kind === 'desktop';
+    if (scope === 'downloads') return !isSub && kind === 'downloads';
+    return isSub;
+  });
+}
+
+function updateLocalScopeBar(
+  container: HTMLElement,
+  subBtn: HTMLButtonElement,
+  attrName: 'localScope' | 'studioLocalScope',
+  activeScope: LocalFolderScope,
+  items: LocalQuickPdfEntry[],
+): LocalFolderScope {
+  const stats = getLocalPdfStats(items);
+  const effectiveScope: LocalFolderScope =
+    activeScope === 'subfolders' && stats.subfolders === 0 ? 'all' : activeScope;
+  subBtn.classList.toggle('hidden', stats.subfolders === 0);
+
+  container.querySelectorAll<HTMLButtonElement>('.scope-pill').forEach((btn) => {
+    const s = btn.dataset[attrName] as LocalFolderScope | undefined;
+    if (!s) return;
+    btn.classList.toggle('active', s === effectiveScope);
+    if (s === 'all') btn.textContent = stats.allTop > 0 ? `全部 ${stats.allTop}` : '全部';
+    else if (s === 'desktop') btn.textContent = stats.desktopTop > 0 ? `桌面 ${stats.desktopTop}` : '桌面';
+    else if (s === 'downloads') btn.textContent = stats.downloadsTop > 0 ? `下载 ${stats.downloadsTop}` : '下载';
+    else if (s === 'subfolders') btn.textContent = `子文件夹 ${stats.subfolders}`;
+  });
+  return effectiveScope;
+}
+
+function formatLocalPdfMeta(f: LocalQuickPdfEntry): string {
+  return [
+    f.folderLabel,
+    formatFileSize(f.size),
+    formatRelativeTime(f.mtimeMs),
+    f.isShortcut ? '快捷方式' : null,
+    f.oversized ? '超出 150 MB 上限' : null,
+    f.highlightCount ? `${f.highlightCount} 条高亮` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function formatLocalPdfTooltip(f: LocalQuickPdfEntry): string {
+  const ts = new Date(f.mtimeMs).toLocaleString();
+  return `${f.path}\n更新/添加时间：${ts}`;
 }
 
 function setLoadingProgress(text: string, percent?: number): void {
@@ -861,15 +973,16 @@ function showWelcomeView(): void {
   renderWelcomeLists();
 }
 
-async function refreshContextAndLocalDocs(quiet = true): Promise<void> {
+async function refreshContextAndLocalDocs(quiet = true, forceRefresh = false): Promise<void> {
   try {
+    lastLocalAutoRefreshAt = Date.now();
     const ctxData = await callToolJson<{
       recentFiles: RecentPdfEntry[];
       contextPdfs: ContextPdfEntry[];
       localPdfs?: LocalQuickPdfEntry[];
       highlightedPaperCount?: number;
       zoteroStatus: ZoteroStatus;
-    }>('reader_get_context_docs');
+    }>('reader_get_context_docs', forceRefresh ? { forceRefresh: true } : {});
     recentFiles = ctxData.recentFiles || [];
     contextPdfs = ctxData.contextPdfs || [];
     if (Array.isArray(ctxData.localPdfs)) localPdfs = ctxData.localPdfs;
@@ -881,7 +994,12 @@ async function refreshContextAndLocalDocs(quiet = true): Promise<void> {
     renderOpenMenuLocalList();
     renderOpenMenuRecentList();
     if (!currentDoc) renderWelcomeLists();
-    if (!quiet) showToast(`已扫描桌面与下载文件夹，发现 ${localPdfs.length} 篇 PDF`);
+    if (!studioBackdrop.classList.contains('hidden')) renderStudioLocalPickerList();
+    if (!quiet) {
+      const st = getLocalPdfStats(localPdfs);
+      const subText = st.subfolders > 0 ? ` · 子文件夹 ${st.subfolders} 篇` : '';
+      showToast(`已刷新：桌面 ${st.desktopTop} 篇 · 下载 ${st.downloadsTop} 篇${subText}`);
+    }
   } catch (err) {
     if (!quiet) showToast(`刷新本地列表失败：${err instanceof Error ? err.message : String(err)}`);
   }
@@ -901,25 +1019,25 @@ function switchOpenMenuTab(tab: 'local' | 'recent'): void {
 
 function renderOpenMenuLocalList(): void {
   openMenuLocalList.innerHTML = '';
-  if (localPdfs.length === 0) {
+  const topItems = localPdfs.filter((f) => !f.subFolder);
+  if (topItems.length === 0) {
     openMenuLocalList.innerHTML = '<div class="empty-state" style="padding:14px 8px">桌面或下载文件夹中暂无 PDF 文件</div>';
     return;
   }
-  for (const item of localPdfs.slice(0, 10)) {
+  for (const item of topItems) {
     const btn = document.createElement('button');
-    btn.className = 'dropdown-item';
+    btn.className = `dropdown-item${item.oversized ? ' is-oversized' : ''}`;
     btn.type = 'button';
-    const subParts = [
-      item.folderLabel,
-      formatFileSize(item.size),
-      formatRelativeTime(item.mtimeMs),
-      item.highlightCount ? `${item.highlightCount} 条高亮` : null,
-    ].filter(Boolean);
+    btn.title = formatLocalPdfTooltip(item);
     btn.innerHTML = `
       <span class="dropdown-item-title">${escapeHtml(item.fileName)}</span>
-      <span class="dropdown-item-sub">${escapeHtml(subParts.join(' · '))}</span>
+      <span class="dropdown-item-sub">${escapeHtml(formatLocalPdfMeta(item))}</span>
     `;
     btn.addEventListener('click', () => {
+      if (item.oversized) {
+        showToast(`文件过大（${formatFileSize(item.size)}），超过侧栏预览上限 150 MB`, 4000);
+        return;
+      }
       openMenu.classList.add('hidden');
       void openPdf({ path: item.path });
     });
@@ -1032,6 +1150,7 @@ function renderWelcomeLists(): void {
   });
   btnWelcomeRefreshLocal.classList.toggle('hidden', activeWelcomeTab !== 'local');
   btnWelcomeSeeAll.classList.toggle('hidden', activeWelcomeTab !== 'zotero');
+  welcomeLocalBar.classList.toggle('hidden', activeWelcomeTab !== 'local' || localPdfs.length === 0);
 
   welcomeTabList.innerHTML = '';
 
@@ -1040,31 +1159,44 @@ function renderWelcomeLists(): void {
       welcomeTabList.innerHTML = '<div class="empty-state">桌面与下载文件夹暂无 PDF，可点击上方输入框左侧「+」导入或直接拖入。</div>';
       return;
     }
-    for (const f of localPdfs.slice(0, 8)) {
+    welcomeLocalScope = updateLocalScopeBar(
+      welcomeLocalScopes,
+      welcomeScopeSubfolders,
+      'localScope',
+      welcomeLocalScope,
+      localPdfs,
+    );
+    const visible = filterLocalPdfEntries(localPdfs, welcomeLocalScope, welcomeLocalQuery);
+    if (visible.length === 0) {
+      welcomeTabList.innerHTML = welcomeLocalQuery.trim()
+        ? '<div class="empty-state">未找到匹配该关键词的本地 PDF。</div>'
+        : '<div class="empty-state">该分类下暂无 PDF 文件。</div>';
+      return;
+    }
+    for (const f of visible) {
       const row = document.createElement('div');
-      row.className = 'welcome-row';
+      row.className = `welcome-row${f.oversized ? ' is-oversized' : ''}`;
       row.role = 'button';
       row.tabIndex = 0;
-      row.title = f.path;
-      const meta = [
-        f.folderLabel,
-        formatFileSize(f.size),
-        formatRelativeTime(f.mtimeMs),
-        f.highlightCount ? `${f.highlightCount} 条高亮` : null,
-      ]
-        .filter(Boolean)
-        .join(' · ');
+      row.title = formatLocalPdfTooltip(f);
       row.innerHTML = `
         <div class="welcome-row-main">
           <div class="welcome-row-title">${escapeHtml(f.fileName)}</div>
-          <div class="welcome-row-meta">${escapeHtml(meta)}</div>
+          <div class="welcome-row-meta">${escapeHtml(formatLocalPdfMeta(f))}</div>
         </div>
       `;
-      row.addEventListener('click', () => void openPdf({ path: f.path }));
+      const openThis = () => {
+        if (f.oversized) {
+          showToast(`文件过大（${formatFileSize(f.size)}），超过侧栏预览上限 150 MB`, 4000);
+          return;
+        }
+        void openPdf({ path: f.path });
+      };
+      row.addEventListener('click', openThis);
       row.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          void openPdf({ path: f.path });
+          openThis();
         }
       });
       welcomeTabList.appendChild(row);
@@ -3474,39 +3606,64 @@ function renderStudioZoteroPickerList(): void {
 
 async function refreshStudioLocalQuickList(silent = false): Promise<void> {
   try {
-    const res = await callToolJson<{ localPdfs?: LocalQuickPdfEntry[] }>('reader_get_context_docs');
+    lastLocalAutoRefreshAt = Date.now();
+    const res = await callToolJson<{ localPdfs?: LocalQuickPdfEntry[] }>(
+      'reader_get_context_docs',
+      silent ? {} : { forceRefresh: true },
+    );
     if (Array.isArray(res.localPdfs)) {
       localPdfs = res.localPdfs;
     }
     renderStudioLocalPickerList();
-    if (!silent) showToast(`已扫描桌面与下载文件夹，发现 ${localPdfs.length} 篇 PDF`);
+    if (!currentDoc) renderWelcomeLists();
+    if (!silent) {
+      const st = getLocalPdfStats(localPdfs);
+      const subText = st.subfolders > 0 ? ` · 子文件夹 ${st.subfolders} 篇` : '';
+      showToast(`已刷新：桌面 ${st.desktopTop} 篇 · 下载 ${st.downloadsTop} 篇${subText}`);
+    }
   } catch (err) {
     if (!silent) showToast(`刷新失败：${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
 function renderStudioLocalPickerList(): void {
+  studioLocalScope = updateLocalScopeBar(
+    studioLocalScopes,
+    studioScopeSubfolders,
+    'studioLocalScope',
+    studioLocalScope,
+    localPdfs,
+  );
   studioLocalList.innerHTML = '';
   if (localPdfs.length === 0) {
     studioLocalList.innerHTML =
-      '<div class="empty-state" style="padding:12px">桌面与下载文件夹暂未扫描到 PDF，可使用上方「系统文件选择器」或直接把 PDF 拖进窗口。</div>';
+      '<div class="empty-state" style="padding:12px">桌面与下载文件夹暂未扫描到 PDF，可使用上方「选择本地文件」或直接把 PDF 拖进窗口。</div>';
     return;
   }
 
-  for (const item of localPdfs) {
+  const visible = filterLocalPdfEntries(localPdfs, studioLocalScope, studioLocalQuery);
+  if (visible.length === 0) {
+    studioLocalList.innerHTML = studioLocalQuery.trim()
+      ? '<div class="empty-state" style="padding:12px">未找到匹配该关键词的本地 PDF。</div>'
+      : '<div class="empty-state" style="padding:12px">该分类下暂无 PDF 文件。</div>';
+    return;
+  }
+
+  for (const item of visible) {
     const already = isAlreadyInStudio({ path: item.path });
     const row = document.createElement('div');
-    row.className = `studio-ref-row${already ? ' is-added' : ''}`;
-    const meta = [item.folderLabel, formatFileSize(item.size), formatRelativeTime(item.mtimeMs)].join(' · ');
+    row.className = `studio-ref-row${already ? ' is-added' : ''}${item.oversized ? ' is-oversized' : ''}`;
     row.innerHTML = `
-      <div class="studio-ref-row-info" title="${escapeHtml(item.path)}">
+      <div class="studio-ref-row-info" title="${escapeHtml(formatLocalPdfTooltip(item))}">
         <div class="studio-ref-row-title">${escapeHtml(item.fileName)}</div>
-        <div class="studio-ref-row-meta">${escapeHtml(meta)}</div>
+        <div class="studio-ref-row-meta">${escapeHtml(formatLocalPdfMeta(item))}</div>
       </div>
       ${
         already
           ? '<span class="studio-ref-added-text">已在列表</span>'
-          : '<button type="button" class="mini-btn mini-btn-accent act-add-local-one">+ 添加</button>'
+          : item.oversized
+            ? '<span class="studio-ref-added-text">超 150MB</span>'
+            : '<button type="button" class="mini-btn mini-btn-accent act-add-local-one">+ 添加</button>'
       }
     `;
 
@@ -5209,13 +5366,52 @@ function bindEvents(): void {
   });
   menuActNativePick.addEventListener('click', () => void pickLocalPdfs());
   menuActWebPick.addEventListener('click', () => triggerWebFileInput());
-  menuRefreshLocal.addEventListener('click', () => void refreshContextAndLocalDocs(false));
-  btnWelcomeRefreshLocal.addEventListener('click', () => void refreshContextAndLocalDocs(false));
+  menuRefreshLocal.addEventListener('click', () => void refreshContextAndLocalDocs(false, true));
+  btnWelcomeRefreshLocal.addEventListener('click', () => void refreshContextAndLocalDocs(false, true));
+
+  welcomeLocalScopes.querySelectorAll<HTMLButtonElement>('.scope-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const next = (pill.dataset.localScope || 'all') as LocalFolderScope;
+      welcomeLocalScope = next;
+      renderWelcomeLists();
+    });
+  });
+  welcomeLocalFilter.addEventListener('input', () => {
+    welcomeLocalQuery = welcomeLocalFilter.value;
+    renderWelcomeLists();
+  });
+
+  studioLocalScopes.querySelectorAll<HTMLButtonElement>('.scope-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const next = (pill.dataset.studioLocalScope || 'all') as LocalFolderScope;
+      studioLocalScope = next;
+      renderStudioLocalPickerList();
+    });
+  });
+  studioLocalFilter.addEventListener('input', () => {
+    studioLocalQuery = studioLocalFilter.value;
+    renderStudioLocalPickerList();
+  });
+
+  const maybeSilentRefreshLocal = () => {
+    if (!connected) return;
+    if (Date.now() - lastLocalAutoRefreshAt < 3000) return;
+    const onWelcomeLocal = !currentDoc && activeWelcomeTab === 'local';
+    const studioLocalOpen = !studioBackdrop.classList.contains('hidden') && studioRefPickerOpen && studioRefSource === 'local';
+    if (onWelcomeLocal || studioLocalOpen || !openMenu.classList.contains('hidden')) {
+      void refreshContextAndLocalDocs(true, false);
+    }
+  };
+  window.addEventListener('focus', maybeSilentRefreshLocal);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') maybeSilentRefreshLocal();
+  });
 
   document.querySelectorAll<HTMLButtonElement>('#welcome-hub-panel [data-welcome-tab]').forEach((tabBtn) => {
     tabBtn.addEventListener('click', () => {
       const tab = tabBtn.dataset.welcomeTab as 'local' | 'zotero' | 'recent' | 'context';
       switchWelcomeTab(tab, true);
+      if (tab === 'local') void refreshContextAndLocalDocs(true, false);
     });
   });
 
@@ -6216,6 +6412,9 @@ async function resetToWelcomeHome(): Promise<void> {
   zoteroGuideBackdrop.classList.add('hidden');
 
   welcomeTabUserChosen = false;
+  welcomeLocalScope = 'all';
+  welcomeLocalQuery = '';
+  welcomeLocalFilter.value = '';
   welcomePathInput.value = '';
   viewport.scrollTop = 0;
 

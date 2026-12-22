@@ -1489,10 +1489,86 @@ body {
   gap: 4px;
 }
 
+.welcome-local-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 8px;
+  flex-wrap: wrap;
+}
+
+.studio-local-bar {
+  padding: 2px 0 4px;
+}
+
+.local-scope-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.scope-pill {
+  height: 24px;
+  padding: 0 9px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.scope-pill:hover {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.scope-pill.active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.local-filter-input {
+  width: 152px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-primary);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  outline: none;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.local-filter-input:focus {
+  border-color: var(--accent);
+  background: var(--bg-primary);
+}
+
+.local-filter-input::placeholder {
+  color: var(--text-tertiary);
+}
+
 .welcome-flat-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.welcome-row.is-oversized {
+  opacity: 0.62;
 }
 
 .welcome-row {
