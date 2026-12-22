@@ -230,9 +230,13 @@ try {
 
   console.log('2. Checking MCP App UI resource...');
   const resources = await client.listResources();
-  const appRes = resources.resources.find((r) => r.uri === 'ui://zotero-pdf-translator/app.html');
-  assert.ok(appRes, 'UI resource must be registered');
+  const appRes = resources.resources.find((r) => r.uri === 'ui://zotero-pdf-translator/app-v1.4.1.html');
+  assert.ok(appRes, 'Versioned UI resource must be registered');
   assert.equal(appRes.mimeType, 'text/html;profile=mcp-app');
+  assert.ok(
+    resources.resources.some((r) => r.uri === 'ui://zotero-pdf-translator/app.html'),
+    'Legacy unversioned UI alias must also remain registered',
+  );
 
   const readRes = await client.readResource({ uri: appRes.uri });
   const html = readRes.contents[0]?.text ?? '';
@@ -266,7 +270,7 @@ try {
   const tools = await client.listTools();
   const openTool = tools.tools.find((t) => t.name === 'open_pdf_translator');
   assert.ok(openTool, 'open_pdf_translator must be registered');
-  assert.equal(openTool._meta?.ui?.resourceUri, 'ui://zotero-pdf-translator/app.html');
+  assert.equal(openTool._meta?.ui?.resourceUri, 'ui://zotero-pdf-translator/app-v1.4.1.html');
   const entrypoints = openTool._meta?.['com.google.antigravity/ui']?.entrypoints;
   assert.ok(Array.isArray(entrypoints) && entrypoints.length === 2, 'aux_pane and global entrypoints required');
   assert.ok(tools.tools.some((t) => t.name === 'zotero_pdf_search'));

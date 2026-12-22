@@ -50,7 +50,9 @@ import type {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
-const APP_URI = 'ui://zotero-pdf-translator/app.html';
+const APP_VERSION = '1.4.1';
+const APP_URI = `ui://zotero-pdf-translator/app-v${APP_VERSION}.html`;
+const LEGACY_APP_URI = 'ui://zotero-pdf-translator/app.html';
 const DEFAULT_CHUNK_BYTES = 512 * 1024;
 const MAX_CHUNK_BYTES = 1024 * 1024;
 
@@ -95,17 +97,39 @@ function registerBinaryToken(filePath: string): string {
 
 const server = new McpServer({
   name: 'zotero-pdf-translator',
-  version: '1.4.0',
+  version: APP_VERSION,
 });
 
-// 1. Register MCP App self-contained HTML UI resource
+function readAppHtmlResource(uri: string) {
+  const htmlPath = getAppHtmlPath();
+  if (!fs.existsSync(htmlPath)) {
+    throw new Error(`找不到前端页面文件：${htmlPath}，请先运行 npm run build。`);
+  }
+  const html = fs.readFileSync(htmlPath, 'utf-8');
+  return {
+    contents: [
+      {
+        uri,
+        mimeType: RESOURCE_MIME_TYPE,
+        text: html,
+        _meta: {
+          ui: {
+            prefersBorder: false,
+          },
+        },
+      },
+    ],
+  };
+}
+
+// 1. Register versioned MCP App self-contained HTML UI resource (busts host URI caches on upgrade!)
 registerAppResource(
   server,
-  '文献划词翻译阅读器',
+  `文献划词翻译阅读器 v${APP_VERSION}`,
   APP_URI,
   {
     description:
-      '右侧边栏 PDF 学术文献划词翻译阅读器：支持鼠标拖选即刻浮窗翻译、多引擎/大模型学术精翻、高亮译文批注，以及 Zotero 文献库浏览、元数据联动与笔记回写',
+      '右侧边栏 PDF 学术文献划词翻译、AI 问答与多文献组会 PPT 工坊阅读器：支持鼠标拖选即刻翻译/高亮/提问、划词历史管理、Zotero 7 双向联动与 16:9 组会汇报 PPT 生成',
     mimeType: RESOURCE_MIME_TYPE,
     _meta: {
       ui: {
@@ -113,27 +137,24 @@ registerAppResource(
       },
     },
   },
-  async () => {
-    const htmlPath = getAppHtmlPath();
-    if (!fs.existsSync(htmlPath)) {
-      throw new Error(`找不到前端页面文件：${htmlPath}，请先运行 npm run build。`);
-    }
-    const html = fs.readFileSync(htmlPath, 'utf-8');
-    return {
-      contents: [
-        {
-          uri: APP_URI,
-          mimeType: RESOURCE_MIME_TYPE,
-          text: html,
-          _meta: {
-            ui: {
-              prefersBorder: false,
-            },
-          },
-        },
-      ],
-    };
+  async () => readAppHtmlResource(APP_URI),
+);
+
+// Legacy unversioned alias pointing to the exact same latest HTML
+registerAppResource(
+  server,
+  '文献划词翻译阅读器',
+  LEGACY_APP_URI,
+  {
+    description: '文献划词翻译阅读器（兼容旧版 URI 别名，始终返回最新版前端 HTML）',
+    mimeType: RESOURCE_MIME_TYPE,
+    _meta: {
+      ui: {
+        prefersBorder: false,
+      },
+    },
   },
+  async () => readAppHtmlResource(LEGACY_APP_URI),
 );
 
 // 2. Main entrypoint tool (Model + App + Side Pane + Global Sidebar)

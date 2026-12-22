@@ -77,7 +77,7 @@ interface OutlineEntry {
 // ---------------------------------------------------------------------------
 // MCP App SDK setup (handlers registered BEFORE connect!)
 // ---------------------------------------------------------------------------
-const app = new App({ name: '文献划词翻译', version: '1.4.0' }, {}, { autoResize: false });
+const app = new App({ name: '文献划词翻译', version: '1.4.1' }, {}, { autoResize: false });
 const pdfAssetCache = new Map<string, Uint8Array>();
 
 const HIGHLIGHT_SWATCH_HEX: Record<HighlightColor, string> = {

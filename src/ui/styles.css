@@ -244,6 +244,20 @@ html, body {
   display: none;
 }
 
+.ver-badge {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
 .mini-btn-muted {
   opacity: 0.62;
 }
@@ -1949,6 +1963,9 @@ html, body {
   .btn-label {
     display: none;
   }
+}
+
+@media (max-width: 520px) {
   .studio-label-full {
     display: none;
   }
