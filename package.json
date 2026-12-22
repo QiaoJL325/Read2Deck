@@ -1,0 +1,46 @@
+{
+  "name": "zotero-pdf-translator",
+  "version": "1.1.1",
+  "description": "Antigravity MCP App plugin for side-pane academic PDF select-to-translate, direct Ask-AI reading, and deep Zotero 7 library integration.",
+  "license": "MIT",
+  "author": "QiaoJL325 <qq0711072024@163.com>",
+  "homepage": "https://github.com/QiaoJL325/zotero-pdf-translator#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/QiaoJL325/zotero-pdf-translator.git"
+  },
+  "bugs": {
+    "url": "https://github.com/QiaoJL325/zotero-pdf-translator/issues"
+  },
+  "keywords": [
+    "antigravity",
+    "mcp-app",
+    "zotero",
+    "pdf-reader",
+    "academic-translation",
+    "literature-reading"
+  ],
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/test-e2e.mjs",
+    "install:plugin": "node scripts/install.mjs",
+    "uninstall:plugin": "node scripts/uninstall.mjs",
+    "package:release": "node scripts/package-release.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.7.5",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "pdfjs-dist": "^6.5.438",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.2"
+  }
+}

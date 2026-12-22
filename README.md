@@ -1,0 +1,124 @@
+# 文献划词翻译阅读器 (`zotero-pdf-translator`)
+
+[![CI](https://github.com/QiaoJL325/zotero-pdf-translator/actions/workflows/ci.yml/badge.svg)](https://github.com/QiaoJL325/zotero-pdf-translator/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Node.js >= 22.5](https://img.shields.io/badge/Node.js-%3E%3D22.5-green.svg)](https://nodejs.org/)
+
+一款面向 **Google Antigravity** 的右侧边栏学术 PDF 划词翻译与 AI 精读插件（基于官方 **MCP Apps** 协议），与 **Zotero 7** 文献库深度双向联动。
+
+> 在对话右侧打开 PDF 论文，鼠标拖选任意段落即可选择 **「译 翻译」**、**「✨ 向当前对话 AI 提问」** 或 **「📎 累计引用到聊天输入框」**，并将双语高亮与精读笔记一键回写到 Zotero。
+
+---
+
+## 核心特性
+
+### 1. 侧栏 PDF 精读、划词即译与直接向 AI 提问
+- **高清分页与精准文本层**：内置 PDF.js 高清渲染、完整中文 CMap/标准字体支持与像素级对齐 `TextLayer`，双栏学术论文也能流畅拖选。
+- **划词三选一操作条（默认）**：鼠标拖选段落后，选区旁立即弹出精巧浮条：
+  - **`译 翻译`**：弹出可拖动/可固定（📌）的翻译浮窗，支持实时切换目标语言与翻译引擎、在线编辑译文、5 色高亮保存。
+  - **`✨ 问 AI`**：无需先翻译，直接打开自定义提问浮窗（内置「深度解读」「解释术语/机理」「提炼数据结论」「分析局限性」「学术精翻」快捷词，也支持自由输入问题），按 `Enter` 直接发送到当前对话让 AI 解答。
+  - **`📎 引用`**：把选中段落（附带页码与 Zotero 文献信息）挂载到聊天输入框上下文，支持**跨页多段累计引用**后再统一发问。
+- **双模式一键切换**：顶部按钮可随时在 **「选单」**（弹出翻译/问 AI/引用条）和 **「即译」**（松开鼠标直接出译文）间切换。
+- **PDF 学术断行/连字符智能修复**：自动合并 PDF 复制时的软换行与跨行连字符（如 `pro-\ncessed from non-\nhalogenated` → `processed from non-halogenated`），同时保留段落结构。
+- **多标签页与一键关闭**：支持多篇 PDF 标签切换、单篇 `✕ 关闭` 与多篇 `全部关闭`、文档目录大纲、`Ctrl+F` 全文搜索与导出双语 Markdown 精读笔记。
+
+### 2. 多翻译引擎（开箱即用 + 自定义大模型精翻）
+- **Google 翻译（默认）**：自动感知 Windows 系统代理及环境变量代理（如 Clash/Mihomo），零配置毫秒级响应；网络不可达时自动回退 **MyMemory**。
+- **自定义大模型 LLM（OpenAI 兼容接口）**：内置 **DeepSeek / OpenAI / 硅基流动 / Gemini / Ollama 本地模型** 一键预设与自定义科研精翻 Prompt，保留专业缩写、化学式与公式。
+- **DeepL API**：自动识别 Free (`:fx`) 与 Pro Key。
+- **本地持久化翻译缓存**：重复划词 0ms 秒出，内置「🧪 测试当前翻译引擎」按钮。
+
+### 3. 深度 Zotero 7 双向联动
+- **无锁直读本地库**：自动识别 Zotero 数据目录（读取 `prefs.js`，也支持在设置中自定义），采用 **WAL 感知只读快照** 配合 Node.js 内置 `node:sqlite` 读取——**无论 Zotero 桌面端是否正在运行均可秒开且绝不锁库**。
+- **侧栏内置 Zotero 文献库浏览器**：完整展示层级文集树（Collections）、高频标签、标题/作者/期刊/DOI/摘要实时搜索、「仅 PDF」过滤，点击直接打开 PDF。
+- **反向自动关联元数据**：打开本地或拖入的 PDF 自动匹配 Zotero 条目（支持路径、`storage/<KEY>` 与文件名模糊匹配），展示作者/期刊/DOI、**一键翻译摘要**、复制 APA / GB/T 7714 / BibTeX、查看已有子笔记与标注，以及点击 **`↗ Zotero`** 在 Zotero 桌面端定位条目或跳转到当前页。
+- **双向回写 Zotero 笔记与 PDF 高亮标注**：
+  - **Zotero Web API v3（推荐实时同步）**：在「设置」填入 User ID 与 API Key 后，Zotero 运行中也能实时创建/追加 `[文献划词翻译笔记]` 子笔记及原生 PDF 高亮标注并云同步。
+  - **零配置安全写入本地库**：未配置 Web API 时，若 Zotero 桌面端已关闭，自动滚动备份原库并事务写入本地子笔记与原生 PDF 高亮标注；若 Zotero 正在运行，自动保护数据库免于锁冲突并提示切换 Web API 或一键复制富文本笔记。
+
+---
+
+## 工作流架构
+
+```mermaid
+flowchart LR
+  U["用户在侧栏拖选 PDF 文字"] --> Bar["划词操作条"]
+  Bar -->|"译 翻译"| Tr["MCP Server 多引擎翻译<br/>(Google / 自定义 LLM / DeepL / 缓存)"]
+  Bar -->|"✨ 问 AI / 📎 引用"| Chat["Antigravity 当前对话 AI<br/>(自动附带页码 + Zotero 元数据)"]
+  Tr --> HL["本地高亮持久化"]
+  HL -->|"同步回写"| Zot["Zotero 7 文献库<br/>(Web API v3 / 安全离线 SQLite)"]
+  Zot -->|"WAL 无锁快照浏览"| Reader["侧栏 PDF 阅读器<br/>(PDF.js + TextLayer)"]
+```
+
+---
+
+## 快速安装
+
+### 环境要求
+- **Google Antigravity**（桌面端或 IDE）
+- **Node.js `>= 22.5.0`**（使用内置 `node:sqlite`，无需编译 C++ 原生模块）
+- （可选）本地已安装 **Zotero 7**（未安装 Zotero 也可作为纯本地 PDF 划词翻译与 AI 阅读器使用）
+
+### 方式一：下载 GitHub Release 预构建包（推荐，最快）
+1. 前往 [Releases 页面](https://github.com/QiaoJL325/zotero-pdf-translator/releases) 下载最新的 `zotero-pdf-translator-v*.zip` 并解压。
+2. 在解压后的目录打开终端运行一键安装器：
+   ```bash
+   node scripts/install.mjs
+   ```
+3. 安装脚本会自动将插件部署到 `~/.gemini/config/plugins/zotero-pdf-translator`，安装运行时依赖并自动绑定你本机的 Node.js 路径。
+
+### 方式二：从源码克隆安装
+```bash
+git clone https://github.com/QiaoJL325/zotero-pdf-translator.git
+cd zotero-pdf-translator
+node scripts/install.mjs
+```
+
+### 卸载
+```bash
+# 移除插件（默认保留你的高亮笔记与设置数据）
+node scripts/uninstall.mjs
+
+# 如需连同持久化数据一并删除
+node scripts/uninstall.mjs --purge-data
+```
+
+---
+
+## 使用指南
+
+1. **打开侧栏阅读器**：
+   - 在 Antigravity 对话窗口右侧辅助面板点击 **`+` →「文献翻译」**（建议从对话侧边栏打开，以启用「✨ 问 AI」和「📎 引用」对话联动）。
+   - 或直接在对话里对 AI 说：*“打开我的 Zotero 文献库，挑一篇关于 XX 的 PDF 开始精读”*。
+2. **浏览与打开 PDF**：
+   - 点击左上角红色 **`Z Zotero`** 展开 Zotero 文集树和文献列表，点击任意含 PDF 条目即刻打开；
+   - 也可点击 **`打开`** 多选本地 PDF，或直接将 PDF 文件拖拽进阅读窗口。
+3. **划词翻译 / 直接向 AI 提问**：
+   - 拖选任意段落，点击 **`译 翻译`** 立即查看译文并高亮保存，或点击 **`✨ 问 AI`** 直接输入问题发送到当前对话；
+   - 点击 **`📎 引用`** 可把多处段落累计挂载到聊天输入框后再统一提问。
+4. **配置自定义大模型与 Zotero 云同步**：
+   - 点击右上角 **⚙ 设置**，可一键套用 DeepSeek / OpenAI / 硅基流动 / Gemini / Ollama 预设，也可填入 Zotero User ID 与 API Key（在 [zotero.org/settings/keys](https://www.zotero.org/settings/keys) 创建并勾选读写权限）以支持 Zotero 运行时实时云同步。
+
+---
+
+## 隐私与安全说明
+
+- **所有数据留在本地**：你的 API Key、划词高亮与翻译缓存仅保存在本机 `~/.gemini/antigravity/plugin_data/zotero-pdf-translator/`，绝不会上传到第三方中转服务器。
+- **保护 Zotero 数据库安全**：读取 Zotero 库时始终先复制临时 WAL 快照只读打开，绝不锁库；本地回写前自动校验 Zotero 进程状态并保留最近 3 份滚动备份。
+
+---
+
+## 开发与测试
+
+```bash
+npm install
+npm run typecheck      # TypeScript 类型检查
+npm run build          # 构建 dist/mcp-server.mjs 与单文件 dist/app.html
+npm test               # 运行完全离线可复现的 Mock Zotero 端到端测试
+npm test -- --live-translate  # 附加测试实网翻译与缓存
+npm run package:release       # 在 release/ 生成可分发压缩包与 SHA256SUMS.txt
+```
+
+## License
+
+[MIT](./LICENSE) © 2026 QiaoJL325

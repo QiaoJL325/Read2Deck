@@ -1,0 +1,1170 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import {
+  registerAppResource,
+  registerAppTool,
+  RESOURCE_MIME_TYPE,
+} from '@modelcontextprotocol/ext-apps/server';
+import {
+  computeDocId,
+  openNativePdfPicker,
+  ReaderStore,
+  resolveDataDir,
+  sanitizeSlug,
+  saveNativeMarkdownDialog,
+  toPublicSettings,
+  validateLocalPdf,
+} from './store.js';
+import { TranslationService } from './translator.js';
+import { ZoteroService } from './zotero.js';
+import type { PdfHighlightNote, TranslatorSettings } from './types.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ROOT = path.resolve(__dirname, '..');
+const APP_URI = 'ui://zotero-pdf-translator/app.html';
+const DEFAULT_CHUNK_BYTES = 512 * 1024;
+const MAX_CHUNK_BYTES = 1024 * 1024;
+
+function getCliArg(prefix: string): string | undefined {
+  for (const arg of process.argv.slice(2)) {
+    if (arg.startsWith(prefix)) {
+      return arg.slice(prefix.length).trim();
+    }
+  }
+  return undefined;
+}
+
+function getAppHtmlPath(): string {
+  const override = process.env.ZOTERO_PDF_TRANSLATOR_APP_HTML?.trim();
+  if (override && fs.existsSync(override)) return override;
+  return path.join(PLUGIN_ROOT, 'dist', 'app.html');
+}
+
+const dataDir = resolveDataDir(getCliArg('--data-dir='));
+const store = new ReaderStore(dataDir);
+const translator = new TranslationService(dataDir);
+const zotero = new ZoteroService();
+
+const binaryTokenMap = new Map<string, string>();
+const activeUploads = new Map<
+  string,
+  { tmpPath: string; finalPath: string; totalChunks: number; received: number }
+>();
+
+function registerBinaryToken(filePath: string): string {
+  for (const [tok, p] of binaryTokenMap.entries()) {
+    if (p === filePath) return tok;
+  }
+  const token = crypto.randomBytes(12).toString('hex');
+  binaryTokenMap.set(token, filePath);
+  if (binaryTokenMap.size > 40) {
+    const oldest = binaryTokenMap.keys().next().value;
+    if (oldest) binaryTokenMap.delete(oldest);
+  }
+  return token;
+}
+
+const server = new McpServer({
+  name: 'zotero-pdf-translator',
+  version: '1.0.0',
+});
+
+// 1. Register MCP App self-contained HTML UI resource
+registerAppResource(
+  server,
+  '文献划词翻译阅读器',
+  APP_URI,
+  {
+    description:
+      '右侧边栏 PDF 学术文献划词翻译阅读器：支持鼠标拖选即刻浮窗翻译、多引擎/大模型学术精翻、高亮译文批注，以及 Zotero 文献库浏览、元数据联动与笔记回写',
+    mimeType: RESOURCE_MIME_TYPE,
+    _meta: {
+      ui: {
+        prefersBorder: false,
+      },
+    },
+  },
+  async () => {
+    const htmlPath = getAppHtmlPath();
+    if (!fs.existsSync(htmlPath)) {
+      throw new Error(`找不到前端页面文件：${htmlPath}，请先运行 npm run build。`);
+    }
+    const html = fs.readFileSync(htmlPath, 'utf-8');
+    return {
+      contents: [
+        {
+          uri: APP_URI,
+          mimeType: RESOURCE_MIME_TYPE,
+          text: html,
+          _meta: {
+            ui: {
+              prefersBorder: false,
+            },
+          },
+        },
+      ],
+    };
+  },
+);
+
+// 2. Main entrypoint tool (Model + App + Side Pane + Global Sidebar)
+registerAppTool(
+  server,
+  'open_pdf_translator',
+  {
+    title: '文献翻译',
+    description:
+      '在右侧边栏打开 PDF 文献划词翻译阅读器（支持与 Zotero 文献库深度联动）。可传本地 PDF 绝对路径 path / paths，或传 Zotero 条目/附件 key (zoteroKey)，或传关键词 query 自动匹配 Zotero 含 PDF 文献打开；不传参数时自动展示 Zotero 文献库与最近打开的 PDF。',
+    inputSchema: {
+      path: z.string().optional().describe('可选：单个本地 PDF 文件的绝对路径'),
+      paths: z.array(z.string()).optional().describe('可选：一次性导入多篇本地 PDF 到标签页的路径数组'),
+      zoteroKey: z
+        .string()
+        .optional()
+        .describe('可选：Zotero 条目 Key 或 PDF 附件 Key（例如 ABCD1234）'),
+      query: z
+        .string()
+        .optional()
+        .describe('可选：按标题/作者/关键词搜索 Zotero 含 PDF 文献并直接打开最匹配的一篇'),
+      page: z.number().int().min(1).optional().describe('可选：初始跳转页码（从 1 开始）'),
+    },
+    _meta: {
+      ui: {
+        resourceUri: APP_URI,
+      },
+      'com.google.antigravity/ui': {
+        entrypoints: [
+          {
+            type: 'aux_pane',
+            title: '文献翻译',
+            hideFloatingComposer: true,
+          },
+          {
+            type: 'global',
+            title: '文献翻译',
+          },
+        ],
+      },
+    },
+  },
+  async (args) => {
+    const settings = store.getSettings();
+    const zoteroStatus = await zotero.getStatus(settings);
+    const contextPdfs = store.discoverContextPdfs();
+
+    const rawPaths: string[] = [];
+    let resolvedZoteroTitle: string | null = null;
+    let errorMsg: string | null = null;
+
+    if (args?.zoteroKey?.trim()) {
+      const hit = zotero.resolvePdfByZoteroKey(settings, args.zoteroKey.trim().toUpperCase());
+      if (hit) {
+        rawPaths.push(hit.pdfPath);
+        resolvedZoteroTitle = hit.item.title;
+      } else {
+        errorMsg = `在 Zotero 库中未找到 Key 为 ${args.zoteroKey.trim()} 的可用本地 PDF 附件。`;
+      }
+    } else if (args?.query?.trim()) {
+      try {
+        const res = zotero.browseLibrary(settings, {
+          query: args.query.trim(),
+          onlyWithPdf: true,
+          limit: 5,
+        });
+        const top = res.items.find((i) => i.pdfAttachment?.resolvedPath && i.pdfAttachment.exists);
+        if (top?.pdfAttachment?.resolvedPath) {
+          rawPaths.push(top.pdfAttachment.resolvedPath);
+          resolvedZoteroTitle = top.title;
+        } else {
+          errorMsg = `在 Zotero 库中未找到包含本地 PDF 且匹配「${args.query.trim()}」的文献。`;
+        }
+      } catch (err) {
+        errorMsg = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    if (Array.isArray(args?.paths)) {
+      for (const p of args.paths) {
+        if (typeof p === 'string' && p.trim()) rawPaths.push(p.trim());
+      }
+    }
+    if (typeof args?.path === 'string' && args.path.trim()) {
+      rawPaths.unshift(args.path.trim());
+    }
+
+    const initialPaths: string[] = [];
+    const skippedErrors: string[] = [];
+    let initialPath: string | null = null;
+
+    if (rawPaths.length > 0) {
+      const seen = new Set<string>();
+      for (const raw of rawPaths) {
+        try {
+          const info = validateLocalPdf(raw);
+          const key = process.platform === 'win32' ? info.absPath.toLowerCase() : info.absPath;
+          if (!seen.has(key)) {
+            seen.add(key);
+            initialPaths.push(info.absPath);
+          }
+        } catch (err) {
+          skippedErrors.push(err instanceof Error ? err.message : String(err));
+        }
+      }
+      if (initialPaths.length > 0) {
+        for (let i = initialPaths.length - 1; i >= 0; i--) {
+          const matched = zotero.matchPdfToZotero(settings, initialPaths[i]);
+          store.recordOpenedPdf(initialPaths[i], {
+            zoteroItemKey: matched?.key,
+            zoteroTitle: matched?.title,
+          });
+        }
+        initialPath = initialPaths[0];
+        errorMsg = null;
+      } else if (!errorMsg) {
+        errorMsg = skippedErrors[0] ?? '未找到有效的 PDF 文件。';
+      }
+    } else if (!errorMsg) {
+      // Empty launch: auto-pick active/recent PDF or latest uploaded conversation PDF, else welcome + Zotero drawer
+      const active = store.getActivePath();
+      initialPath = active ?? contextPdfs[0]?.path ?? null;
+      if (initialPath) initialPaths.push(initialPath);
+    }
+
+    const initialPage = args?.page ?? (initialPath ? store.getLastPage(initialPath) : 1);
+    const recentFiles = store.listRecentPdfs();
+
+    const textSummary = errorMsg
+      ? `打开文献划词翻译面板提示：${errorMsg}（右侧面板已打开，可在左侧 Zotero 文献库抽屉中手动挑选或检索文献）。`
+      : initialPath
+        ? `已在右侧「文献翻译」面板打开：${resolvedZoteroTitle || path.basename(initialPath)}（${initialPath}）。用户可直接用鼠标拖选 PDF 中任意段落即时翻译、高亮保存并同步到 Zotero 笔记。`
+        : `已在右侧打开「文献翻译」面板（检测到本地 Zotero 库共 ${zoteroStatus.totalItems} 篇文献 / ${zoteroStatus.totalPdfs} 篇含 PDF）。用户可直接在面板内浏览 Zotero 分类并一键打开 PDF 划词翻译。`;
+
+    return {
+      content: [{ type: 'text' as const, text: textSummary }],
+      structuredContent: {
+        initialPath,
+        initialPaths,
+        initialPage,
+        error: errorMsg,
+        skippedErrors,
+        zoteroStatus,
+        recentFiles,
+        contextPdfs,
+        settings: toPublicSettings(settings),
+      },
+    };
+  },
+);
+
+// 3. Model-visible eager tool: search user's local Zotero library
+server.registerTool(
+  'zotero_pdf_search',
+  {
+    title: '检索 Zotero 文献库',
+    description:
+      '快速检索用户本地 Zotero 文献库（无论 Zotero 桌面端是否运行均可无锁读取），返回文集分类树与匹配的文献条目、DOI、PDF 附件路径与 Zotero Key。找到目标文献后可直接传 zoteroKey 给 open_pdf_translator 在右侧边栏打开精读。',
+    inputSchema: {
+      query: z.string().optional().describe('关键词（匹配标题、作者、期刊、年份、DOI、标签、摘要）'),
+      collectionKey: z.string().optional().describe('可选：按 Zotero 文集 Key 筛选'),
+      tag: z.string().optional().describe('可选：按标签筛选'),
+      onlyWithPdf: z.boolean().optional().describe('可选：是否只返回包含本地 PDF 附件的文献（默认 false）'),
+      limit: z.number().int().min(1).max(50).optional().describe('返回条目上限（默认 20）'),
+    },
+  },
+  async (args) => {
+    const settings = store.getSettings();
+    const status = await zotero.getStatus(settings);
+    if (!status.available) {
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: `未能读取本地 Zotero 文献库：${status.error || status.sqlitePath}`,
+          },
+        ],
+        structuredContent: { status, collections: [], items: [], totalMatched: 0 },
+      };
+    }
+
+    const res = zotero.browseLibrary(settings, {
+      query: args?.query,
+      collectionKey: args?.collectionKey,
+      tag: args?.tag,
+      onlyWithPdf: args?.onlyWithPdf ?? false,
+      limit: args?.limit ?? 20,
+    });
+
+    const colSummary = res.collections
+      .map((c) => `- ${c.name} (key: ${c.key}, ${c.itemCount}篇/${c.pdfCount} PDF)`)
+      .join('\n');
+
+    const itemLines = res.items.map((it, idx) => {
+      const pdfLabel = it.hasPdf && it.pdfAttachment?.resolvedPath
+        ? `PDF: ${it.pdfAttachment.fileName} (attKey: ${it.pdfAttachment.key})`
+        : '无本地 PDF';
+      return `${idx + 1}. **${it.title}** (${it.year || 'n.d.'}) [${it.key}]\n   - 作者: ${it.authorShort} | 期刊: ${it.publication || '—'} | DOI: ${it.doi || '—'}\n   - ${pdfLabel} | 笔记: ${it.noteCount} | 文集: ${it.collectionNames.join(', ') || '未分类'}`;
+    });
+
+    const text = [
+      `本地 Zotero 库（${status.dataDir}，共 ${status.totalItems} 篇文献，${status.totalPdfs} 篇含 PDF），本次匹配 ${res.totalMatched} 篇：`,
+      '',
+      itemLines.length > 0 ? itemLines.join('\n\n') : '（无匹配条目）',
+      '',
+      res.collections.length > 0 ? `文集列表：\n${colSummary}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    return {
+      content: [{ type: 'text' as const, text }],
+      structuredContent: {
+        status,
+        collections: res.collections,
+        items: res.items,
+        totalMatched: res.totalMatched,
+      },
+    };
+  },
+);
+
+// 4. Model-visible eager tool: read saved highlights & translations for AI synthesis
+server.registerTool(
+  'translator_get_notes',
+  {
+    title: '读取文献划词翻译笔记',
+    description:
+      '读取用户在「文献划词翻译」侧栏中保存的 PDF 划词高亮、原文与译文批注，以及对应的 Zotero 文献元数据和已有 Zotero 笔记，便于 AI 整理综述、归纳精读要点或撰写文献评述。',
+    inputSchema: {
+      path: z.string().optional().describe('可选：指定本地 PDF 路径'),
+      zoteroKey: z.string().optional().describe('可选：指定 Zotero 条目 Key 或附件 Key'),
+    },
+  },
+  async (args) => {
+    const settings = store.getSettings();
+    let targetPath: string | null = null;
+    let zoteroDetail = null;
+
+    if (args?.zoteroKey?.trim()) {
+      const resolved = zotero.resolvePdfByZoteroKey(settings, args.zoteroKey.trim().toUpperCase());
+      if (resolved) {
+        targetPath = resolved.pdfPath;
+        zoteroDetail = resolved.item;
+      } else {
+        zoteroDetail = zotero.getItemDetail(settings, args.zoteroKey.trim().toUpperCase());
+      }
+    } else if (args?.path?.trim()) {
+      const info = validateLocalPdf(args.path.trim());
+      targetPath = info.absPath;
+      zoteroDetail = zotero.matchPdfToZotero(settings, targetPath);
+    }
+
+    if (targetPath || zoteroDetail) {
+      const hlFile = targetPath ? store.loadHighlights(computeDocId(targetPath)) : null;
+      const highlights = hlFile?.highlights ?? [];
+      const hlLines = highlights.map(
+        (h, i) =>
+          `${i + 1}. [P.${h.pageNum}] (${h.engine}${h.syncedToZotero ? ', 已同步 Zotero' : ''})\n   - 原文: ${h.cleanedText || h.originalText}\n   - 译文: ${h.translatedText}${h.comment ? `\n   - 批注: ${h.comment}` : ''}`,
+      );
+      const zNoteLines = (zoteroDetail?.notes ?? []).map(
+        (n, i) => `${i + 1}. ${n.title} (${n.dateModified})\n${n.plainText.slice(0, 800)}`,
+      );
+
+      const header = zoteroDetail
+        ? `文献：${zoteroDetail.title} (${zoteroDetail.authorShort}, ${zoteroDetail.year || 'n.d.'}) [Zotero Key: ${zoteroDetail.key}]`
+        : `PDF：${targetPath}`;
+
+      const text = [
+        header,
+        '',
+        `=== 划词翻译高亮 (${highlights.length} 条) ===`,
+        hlLines.length > 0 ? hlLines.join('\n\n') : '（暂无划词保存记录）',
+        zNoteLines.length > 0 ? `\n=== Zotero 已有笔记 (${zNoteLines.length} 条) ===\n${zNoteLines.join('\n\n')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      return {
+        content: [{ type: 'text' as const, text }],
+        structuredContent: {
+          sourcePath: targetPath,
+          zoteroItem: zoteroDetail,
+          highlights,
+        },
+      };
+    }
+
+    // List all papers that have saved translation highlights
+    const allFiles = store.listAllHighlightFiles();
+    if (allFiles.length === 0) {
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: '目前还没有已保存的划词翻译高亮笔记。请先在右侧「文献翻译」面板打开 PDF，拖选文字并点击「高亮保存」。',
+          },
+        ],
+        structuredContent: { files: [] },
+      };
+    }
+
+    const summaryLines = allFiles.map(
+      (f, idx) =>
+        `${idx + 1}. ${f.fileName}${f.zoteroItemKey ? ` [Zotero: ${f.zoteroItemKey}]` : ''} — ${f.highlights.length} 条划词译文\n   - 路径: ${f.sourcePath}`,
+    );
+
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text: `共找到 ${allFiles.length} 篇含划词翻译笔记的文献：\n\n${summaryLines.join('\n\n')}`,
+        },
+      ],
+      structuredContent: { files: allFiles },
+    };
+  },
+);
+
+// ---------------------------------------------------------------------------
+// App-only tools (visibility: ['app'])
+// ---------------------------------------------------------------------------
+const APP_ONLY_META = { ui: { visibility: ['app' as const] } };
+
+server.registerTool(
+  'reader_open_pdf',
+  {
+    description: 'App-only: open a local PDF or Zotero item PDF, match Zotero metadata, load saved highlights.',
+    inputSchema: {
+      path: z.string().optional(),
+      zoteroKey: z.string().optional(),
+      page: z.number().int().min(1).optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ path: rawPath, zoteroKey, page }) => {
+    const settings = store.getSettings();
+    let targetPath = rawPath?.trim() || '';
+    let zoteroItem = null;
+
+    if (zoteroKey?.trim()) {
+      const hit = zotero.resolvePdfByZoteroKey(settings, zoteroKey.trim().toUpperCase());
+      if (!hit) {
+        throw new Error(`Zotero 条目 ${zoteroKey} 没有可用的本地 PDF 附件。`);
+      }
+      targetPath = hit.pdfPath;
+      zoteroItem = hit.item;
+    }
+
+    const info = validateLocalPdf(targetPath);
+    if (!zoteroItem) {
+      zoteroItem = zotero.matchPdfToZotero(settings, info.absPath);
+    }
+
+    const binaryToken = registerBinaryToken(info.absPath);
+    const hlFile = store.loadHighlights(info.docId);
+    const initialPage = page ?? store.getLastPage(info.absPath);
+    const recentFiles = store.recordOpenedPdf(info.absPath, {
+      lastPage: initialPage,
+      zoteroItemKey: zoteroItem?.key,
+      zoteroTitle: zoteroItem?.title,
+    });
+    const zoteroStatus = await zotero.getStatus(settings);
+
+    const payload = {
+      docId: info.docId,
+      sourcePath: info.absPath,
+      fileName: info.fileName,
+      binaryToken,
+      totalBytes: info.size,
+      initialPage,
+      highlights: hlFile?.highlights ?? [],
+      zoteroItem,
+      zoteroStatus,
+      recentFiles,
+      contextPdfs: store.discoverContextPdfs(),
+      settings: toPublicSettings(settings),
+    };
+
+    return {
+      content: [{ type: 'text' as const, text: `Opened ${info.fileName}` }],
+      structuredContent: payload,
+    };
+  },
+);
+
+server.registerTool(
+  'reader_load_chunk',
+  {
+    description: 'App-only: stream a byte range of a PDF file.',
+    inputSchema: {
+      binaryToken: z.string(),
+      offset: z.number().int().min(0),
+      length: z.number().int().min(1024).max(MAX_CHUNK_BYTES).optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ binaryToken, offset, length }) => {
+    const filePath = binaryTokenMap.get(binaryToken);
+    if (!filePath || !fs.existsSync(filePath)) {
+      throw new Error('PDF 文件句柄已失效，请重新打开文献。');
+    }
+    const st = fs.statSync(filePath);
+    const chunkLen = Math.min(length ?? DEFAULT_CHUNK_BYTES, Math.max(0, st.size - offset));
+    if (chunkLen <= 0) {
+      return {
+        content: [{ type: 'text' as const, text: 'EOF' }],
+        structuredContent: {
+          base64: '',
+          offset,
+          bytesRead: 0,
+          totalBytes: st.size,
+          eof: true,
+        },
+      };
+    }
+    const buf = Buffer.alloc(chunkLen);
+    const fd = fs.openSync(filePath, 'r');
+    let bytesRead = 0;
+    try {
+      bytesRead = fs.readSync(fd, buf, 0, chunkLen, offset);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const slice = bytesRead === chunkLen ? buf : buf.subarray(0, bytesRead);
+    return {
+      content: [{ type: 'text' as const, text: `Read ${bytesRead} bytes` }],
+      structuredContent: {
+        base64: slice.toString('base64'),
+        offset,
+        bytesRead,
+        totalBytes: st.size,
+        eof: offset + bytesRead >= st.size,
+      },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_get_pdf_asset',
+  {
+    description: 'App-only: fetch local PDF.js CMap or standard font binary asset.',
+    inputSchema: {
+      kind: z.enum(['cMapUrl', 'standardFontDataUrl']),
+      filename: z.string().min(1).max(160),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ kind, filename }) => {
+    const safeName = path.basename(filename);
+    if (safeName !== filename || safeName.includes('..')) {
+      throw new Error(`Invalid PDF asset name: ${filename}`);
+    }
+    const subDir = kind === 'cMapUrl' ? 'cmaps' : 'standard_fonts';
+    const fullPath = path.join(PLUGIN_ROOT, 'dist', 'pdf-assets', subDir, safeName);
+    if (!fs.existsSync(fullPath)) {
+      throw new Error(`PDF asset not found: ${subDir}/${safeName}`);
+    }
+    const data = fs.readFileSync(fullPath);
+    return {
+      content: [{ type: 'text' as const, text: safeName }],
+      structuredContent: { base64: data.toString('base64') },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_translate',
+  {
+    description: 'App-only: translate selected PDF text using configured translation engine.',
+    inputSchema: {
+      text: z.string().min(1).max(20000),
+      engine: z.enum(['google', 'llm', 'deepl', 'mymemory']).optional(),
+      targetLang: z.enum(['zh-CN', 'en', 'zh-TW', 'ja']).optional(),
+      cleanPdf: z.boolean().optional(),
+      bypassCache: z.boolean().optional(),
+      paperTitle: z.string().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ text, engine, targetLang, cleanPdf, bypassCache, paperTitle }) => {
+    const settings = store.getSettings();
+    const res = await translator.translate({
+      text,
+      settings,
+      engineOverride: engine,
+      targetLangOverride: targetLang,
+      cleanPdfOverride: cleanPdf,
+      bypassCache,
+      paperTitle,
+    });
+    return {
+      content: [{ type: 'text' as const, text: res.translatedText }],
+      structuredContent: res as unknown as Record<string, unknown>,
+    };
+  },
+);
+
+const rectSchema = z.object({
+  x: z.number(),
+  y: z.number(),
+  w: z.number(),
+  h: z.number(),
+});
+
+const highlightSchema = z.object({
+  id: z.string().min(1),
+  pageNum: z.number().int().min(1),
+  originalText: z.string(),
+  cleanedText: z.string(),
+  translatedText: z.string(),
+  engine: z.string(),
+  targetLang: z.enum(['zh-CN', 'en', 'zh-TW', 'ja']),
+  color: z.enum(['yellow', 'blue', 'green', 'pink', 'purple']),
+  comment: z.string().optional(),
+  rects: z.array(rectSchema),
+  pdfRects: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])).optional(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  syncedToZotero: z.boolean().optional(),
+  zoteroNoteKey: z.string().optional(),
+  zoteroAnnotationKey: z.string().optional(),
+});
+
+server.registerTool(
+  'reader_save_highlight',
+  {
+    description: 'App-only: save or update a PDF text highlight and translation note.',
+    inputSchema: {
+      docId: z.string().min(1),
+      sourcePath: z.string().min(1),
+      zoteroItemKey: z.string().optional(),
+      zoteroAttachmentKey: z.string().optional(),
+      highlight: highlightSchema,
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ docId, sourcePath, zoteroItemKey, zoteroAttachmentKey, highlight }) => {
+    const saved = store.upsertHighlight({
+      docId,
+      sourcePath,
+      zoteroItemKey,
+      zoteroAttachmentKey,
+      highlight: highlight as PdfHighlightNote,
+    });
+    return {
+      content: [{ type: 'text' as const, text: 'saved' }],
+      structuredContent: { highlights: saved.highlights, updatedAt: saved.updatedAt },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_delete_highlight',
+  {
+    description: 'App-only: delete a saved PDF highlight and translation note.',
+    inputSchema: {
+      docId: z.string().min(1),
+      highlightId: z.string().min(1),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ docId, highlightId }) => {
+    const saved = store.deleteHighlight(docId, highlightId);
+    return {
+      content: [{ type: 'text' as const, text: 'deleted' }],
+      structuredContent: { highlights: saved?.highlights ?? [] },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_update_last_page',
+  {
+    description: 'App-only: remember current reading page for a PDF.',
+    inputSchema: {
+      sourcePath: z.string().min(1),
+      pageNum: z.number().int().min(1),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ sourcePath, pageNum }) => {
+    store.updateLastPage(sourcePath, pageNum);
+    return {
+      content: [{ type: 'text' as const, text: 'ok' }],
+      structuredContent: { ok: true },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_close_pdf',
+  {
+    description: 'App-only: clear active opened PDF state when user closes all open PDFs.',
+    inputSchema: {
+      sourcePath: z.string().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ sourcePath }) => {
+    store.clearActivePdf(sourcePath);
+    return {
+      content: [{ type: 'text' as const, text: 'closed' }],
+      structuredContent: { ok: true },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_zotero_browse',
+  {
+    description: 'App-only: browse Zotero collections, tags, and items.',
+    inputSchema: {
+      query: z.string().optional(),
+      collectionKey: z.string().optional(),
+      tag: z.string().optional(),
+      onlyWithPdf: z.boolean().optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+      forceRefresh: z.boolean().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ query, collectionKey, tag, onlyWithPdf, limit, forceRefresh }) => {
+    const settings = store.getSettings();
+    if (forceRefresh) zotero.invalidateCache();
+    const status = await zotero.getStatus(settings);
+    if (!status.available) {
+      return {
+        content: [{ type: 'text' as const, text: status.error || 'Zotero unavailable' }],
+        structuredContent: {
+          status,
+          collections: [],
+          tags: [],
+          items: [],
+          totalMatched: 0,
+        },
+      };
+    }
+    const res = zotero.browseLibrary(settings, {
+      query,
+      collectionKey,
+      tag,
+      onlyWithPdf,
+      limit: limit ?? 100,
+    });
+    return {
+      content: [{ type: 'text' as const, text: `Found ${res.totalMatched} items` }],
+      structuredContent: {
+        status,
+        ...res,
+      },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_zotero_item_detail',
+  {
+    description: 'App-only: fetch detailed Zotero metadata, notes, annotations and citations.',
+    inputSchema: {
+      itemKey: z.string().min(1),
+      forceRefresh: z.boolean().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ itemKey, forceRefresh }) => {
+    const settings = store.getSettings();
+    if (forceRefresh) zotero.invalidateCache();
+    const item = zotero.getItemDetail(settings, itemKey);
+    const status = await zotero.getStatus(settings);
+    return {
+      content: [{ type: 'text' as const, text: item?.title || 'not found' }],
+      structuredContent: { item, status },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_zotero_sync_note',
+  {
+    description: 'App-only: write one or more translation highlights back to Zotero as a child note (and optional PDF highlight annotations).',
+    inputSchema: {
+      docId: z.string().min(1),
+      itemKey: z.string().min(1),
+      attachmentKey: z.string().optional(),
+      highlightIds: z.array(z.string()).optional(),
+      mode: z.enum(['append', 'new']).optional(),
+      alsoCreateAnnotation: z.boolean().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ docId, itemKey, attachmentKey, highlightIds, mode, alsoCreateAnnotation }) => {
+    const settings = store.getSettings();
+    const hlFile = store.loadHighlights(docId);
+    const allHighlights = hlFile?.highlights ?? [];
+    const selected =
+      highlightIds && highlightIds.length > 0
+        ? allHighlights.filter((h) => highlightIds.includes(h.id))
+        : allHighlights.filter((h) => !h.syncedToZotero);
+
+    const targets = selected.length > 0 ? selected : allHighlights;
+    const syncRes = await zotero.syncHighlightsToZotero({
+      settings,
+      pluginDataDir: store.dataDir,
+      itemKey,
+      attachmentKey,
+      highlights: targets,
+      mode: mode ?? 'append',
+      alsoCreateAnnotation,
+    });
+
+    let updatedHighlights = allHighlights;
+    if (syncRes.ok) {
+      const saved = store.markHighlightsSynced(
+        docId,
+        targets.map((h) => h.id),
+        syncRes.noteKey,
+        syncRes.annotationKeys,
+      );
+      if (saved) updatedHighlights = saved.highlights;
+    }
+
+    const refreshedItem = zotero.getItemDetail(settings, itemKey);
+    const status = await zotero.getStatus(settings);
+    return {
+      content: [{ type: 'text' as const, text: syncRes.message }],
+      structuredContent: {
+        ...syncRes,
+        highlights: updatedHighlights,
+        zoteroItem: refreshedItem,
+        zoteroStatus: status,
+      },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_zotero_open_desktop',
+  {
+    description: 'App-only: launch zotero:// deep link to open paper or exact PDF page in Zotero Desktop.',
+    inputSchema: {
+      itemKey: z.string().optional(),
+      attachmentKey: z.string().optional(),
+      page: z.number().int().min(1).optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ itemKey, attachmentKey, page }) => {
+    const res = await zotero.openInZoteroDesktop({ itemKey, attachmentKey, page });
+    return {
+      content: [{ type: 'text' as const, text: res.uri }],
+      structuredContent: res,
+    };
+  },
+);
+
+server.registerTool(
+  'reader_get_settings',
+  {
+    description: 'App-only: get current public translator & Zotero settings.',
+    inputSchema: {},
+    _meta: APP_ONLY_META,
+  },
+  async () => {
+    const settings = store.getSettings();
+    const zoteroStatus = await zotero.getStatus(settings);
+    return {
+      content: [{ type: 'text' as const, text: 'ok' }],
+      structuredContent: {
+        settings: toPublicSettings(settings),
+        zoteroStatus,
+      },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_save_settings',
+  {
+    description: 'App-only: update translator & Zotero settings.',
+    inputSchema: {
+      engine: z.enum(['google', 'llm', 'deepl', 'mymemory']).optional(),
+      targetLang: z.enum(['zh-CN', 'en', 'zh-TW', 'ja']).optional(),
+      selectActionMode: z.enum(['menu', 'auto_translate']).optional(),
+      autoTranslateOnSelect: z.boolean().optional(),
+      cleanPdfLineBreaks: z.boolean().optional(),
+      proxyMode: z.enum(['auto', 'direct', 'custom']).optional(),
+      customProxyUrl: z.string().optional(),
+      llmBaseUrl: z.string().optional(),
+      llmApiKey: z.string().optional(),
+      clearLlmApiKey: z.boolean().optional(),
+      llmModel: z.string().optional(),
+      llmSystemPrompt: z.string().optional(),
+      deeplApiKey: z.string().optional(),
+      clearDeeplApiKey: z.boolean().optional(),
+      zoteroDataDir: z.string().optional(),
+      zoteroUserId: z.string().optional(),
+      zoteroApiKey: z.string().optional(),
+      clearZoteroApiKey: z.boolean().optional(),
+      zoteroWriteMode: z.enum(['auto', 'web_api', 'local_sqlite']).optional(),
+      zoteroAlsoCreatePdfAnnotation: z.boolean().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async (input) => {
+    const patch: Partial<TranslatorSettings> = {};
+    if (input.engine !== undefined) patch.engine = input.engine;
+    if (input.targetLang !== undefined) patch.targetLang = input.targetLang;
+    if (input.selectActionMode !== undefined) {
+      patch.selectActionMode = input.selectActionMode;
+      patch.autoTranslateOnSelect = input.selectActionMode === 'auto_translate';
+    } else if (input.autoTranslateOnSelect !== undefined) {
+      patch.autoTranslateOnSelect = input.autoTranslateOnSelect;
+      patch.selectActionMode = input.autoTranslateOnSelect ? 'auto_translate' : 'menu';
+    }
+    if (input.cleanPdfLineBreaks !== undefined) patch.cleanPdfLineBreaks = input.cleanPdfLineBreaks;
+    if (input.proxyMode !== undefined) patch.proxyMode = input.proxyMode;
+    if (input.customProxyUrl !== undefined) patch.customProxyUrl = input.customProxyUrl;
+    if (input.llmBaseUrl !== undefined) patch.llmBaseUrl = input.llmBaseUrl;
+    if (input.llmModel !== undefined) patch.llmModel = input.llmModel;
+    if (input.llmSystemPrompt !== undefined) patch.llmSystemPrompt = input.llmSystemPrompt;
+    if (input.clearLlmApiKey) patch.llmApiKey = '';
+    else if (input.llmApiKey && input.llmApiKey.trim()) patch.llmApiKey = input.llmApiKey.trim();
+
+    if (input.clearDeeplApiKey) patch.deeplApiKey = '';
+    else if (input.deeplApiKey && input.deeplApiKey.trim()) patch.deeplApiKey = input.deeplApiKey.trim();
+
+    if (input.zoteroDataDir !== undefined) patch.zoteroDataDir = input.zoteroDataDir;
+    if (input.zoteroUserId !== undefined) patch.zoteroUserId = input.zoteroUserId;
+    if (input.clearZoteroApiKey) patch.zoteroApiKey = '';
+    else if (input.zoteroApiKey && input.zoteroApiKey.trim()) patch.zoteroApiKey = input.zoteroApiKey.trim();
+
+    if (input.zoteroWriteMode !== undefined) patch.zoteroWriteMode = input.zoteroWriteMode;
+    if (input.zoteroAlsoCreatePdfAnnotation !== undefined) {
+      patch.zoteroAlsoCreatePdfAnnotation = input.zoteroAlsoCreatePdfAnnotation;
+    }
+
+    const updated = store.updateSettings(patch);
+    zotero.invalidateCache();
+    const zoteroStatus = await zotero.getStatus(updated);
+    return {
+      content: [{ type: 'text' as const, text: 'saved' }],
+      structuredContent: {
+        settings: toPublicSettings(updated),
+        zoteroStatus,
+      },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_test_engine',
+  {
+    description: 'App-only: run a live sample translation test against the chosen engine.',
+    inputSchema: {
+      engine: z.enum(['google', 'llm', 'deepl', 'mymemory']).optional(),
+      targetLang: z.enum(['zh-CN', 'en', 'zh-TW', 'ja']).optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ engine, targetLang }) => {
+    const settings = store.getSettings();
+    const sample =
+      'Organic solar cells achieve high power conversion efficiency through precise nanoscale morphology control.';
+    const res = await translator.translate({
+      text: sample,
+      settings,
+      engineOverride: engine,
+      targetLangOverride: targetLang,
+      bypassCache: true,
+    });
+    return {
+      content: [{ type: 'text' as const, text: res.translatedText }],
+      structuredContent: res as unknown as Record<string, unknown>,
+    };
+  },
+);
+
+server.registerTool(
+  'reader_pick_pdf',
+  {
+    description: 'App-only: open native OS multi-PDF file picker dialog.',
+    inputSchema: {},
+    _meta: APP_ONLY_META,
+  },
+  async () => {
+    const selected = await openNativePdfPicker();
+    const validPaths: string[] = [];
+    const skipped: string[] = [];
+    for (const p of selected) {
+      try {
+        const info = validateLocalPdf(p);
+        validPaths.push(info.absPath);
+      } catch (err) {
+        skipped.push(`${path.basename(p)}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return {
+      content: [{ type: 'text' as const, text: validPaths.join('\n') || 'cancelled' }],
+      structuredContent: { path: validPaths[0] ?? null, paths: validPaths, skipped },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_upload_pdf',
+  {
+    description: 'App-only: receive drag-and-drop uploaded PDF file chunks.',
+    inputSchema: {
+      uploadId: z.string().optional(),
+      fileName: z.string().min(1).max(240),
+      chunkBase64: z.string(),
+      chunkIndex: z.number().int().min(0),
+      totalChunks: z.number().int().min(1).max(600),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ uploadId, fileName, chunkBase64, chunkIndex, totalChunks }) => {
+    const id = uploadId || crypto.randomBytes(8).toString('hex');
+    let session = activeUploads.get(id);
+    if (!session) {
+      if (chunkIndex !== 0) {
+        throw new Error('上传会话已过期，请重试。');
+      }
+      if (path.extname(fileName).toLowerCase() !== '.pdf') {
+        throw new Error(`仅支持拖入 PDF 文件（当前：${fileName}）`);
+      }
+      const cleanName = `${sanitizeSlug(fileName)}.pdf`;
+      const uploadSubDir = path.join(store.uploadsDir, `${Date.now()}-${id.slice(0, 6)}`);
+      fs.mkdirSync(uploadSubDir, { recursive: true });
+      const finalPath = path.join(uploadSubDir, cleanName);
+      const tmpPath = `${finalPath}.part`;
+      fs.writeFileSync(tmpPath, Buffer.alloc(0));
+      session = { tmpPath, finalPath, totalChunks, received: 0 };
+      activeUploads.set(id, session);
+    }
+
+    fs.appendFileSync(session.tmpPath, Buffer.from(chunkBase64, 'base64'));
+    session.received += 1;
+
+    if (chunkIndex + 1 >= session.totalChunks) {
+      fs.renameSync(session.tmpPath, session.finalPath);
+      const savedPath = session.finalPath;
+      activeUploads.delete(id);
+      return {
+        content: [{ type: 'text' as const, text: savedPath }],
+        structuredContent: {
+          done: true,
+          uploadId: id,
+          path: savedPath,
+          fileName: path.basename(savedPath),
+        },
+      };
+    }
+
+    return {
+      content: [{ type: 'text' as const, text: `chunk ${chunkIndex + 1}/${totalChunks}` }],
+      structuredContent: { done: false, uploadId: id },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_export_markdown',
+  {
+    description: 'App-only: export all saved translation highlights of the current PDF to a Markdown file.',
+    inputSchema: {
+      docId: z.string().min(1),
+      sourcePath: z.string().min(1),
+      zoteroItemKey: z.string().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ docId, sourcePath, zoteroItemKey }) => {
+    const settings = store.getSettings();
+    const hlFile = store.loadHighlights(docId);
+    const highlights = [...(hlFile?.highlights ?? [])].sort(
+      (a, b) => a.pageNum - b.pageNum || a.createdAt - b.createdAt,
+    );
+    const zItem = zoteroItemKey
+      ? zotero.getItemDetail(settings, zoteroItemKey)
+      : zotero.matchPdfToZotero(settings, sourcePath);
+
+    const title = zItem?.title || path.basename(sourcePath, '.pdf');
+    const lines: string[] = [`# ${title}`, ''];
+    if (zItem) {
+      lines.push(`- **作者**: ${zItem.authors.join(', ') || '—'}`);
+      if (zItem.publication || zItem.year) {
+        lines.push(`- **来源**: ${zItem.publication || '—'} (${zItem.year || 'n.d.'})`);
+      }
+      if (zItem.doi) lines.push(`- **DOI**: https://doi.org/${zItem.doi}`);
+      lines.push(`- **Zotero Key**: \`${zItem.key}\``);
+      if (zItem.tags.length > 0) lines.push(`- **标签**: ${zItem.tags.join(', ')}`);
+      lines.push('');
+    }
+    lines.push(`## 划词翻译与精读高亮（共 ${highlights.length} 条）`, '');
+
+    for (const [idx, h] of highlights.entries()) {
+      lines.push(`### ${idx + 1}. P.${h.pageNum} (${h.engine})`);
+      lines.push('');
+      lines.push(`> ${(h.cleanedText || h.originalText).replace(/\n/g, '\n> ')}`);
+      lines.push('');
+      lines.push(`**译文：** ${h.translatedText}`);
+      if (h.comment?.trim()) {
+        lines.push('');
+        lines.push(`**批注：** ${h.comment.trim()}`);
+      }
+      lines.push('');
+    }
+
+    const defaultDir = path.dirname(sourcePath);
+    const defaultName = `${sanitizeSlug(title)}_bilingual_notes.md`;
+    const targetPath = await saveNativeMarkdownDialog(defaultDir, defaultName);
+    if (!targetPath) {
+      return {
+        content: [{ type: 'text' as const, text: 'cancelled' }],
+        structuredContent: { cancelled: true },
+      };
+    }
+    fs.writeFileSync(targetPath, lines.join('\n'), 'utf8');
+    return {
+      content: [{ type: 'text' as const, text: targetPath }],
+      structuredContent: { cancelled: false, savedPath: targetPath },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_get_context_docs',
+  {
+    description: 'App-only: refresh recent PDFs, conversation PDFs, and Zotero status.',
+    inputSchema: {},
+    _meta: APP_ONLY_META,
+  },
+  async () => {
+    const settings = store.getSettings();
+    const zoteroStatus = await zotero.getStatus(settings);
+    return {
+      content: [{ type: 'text' as const, text: 'ok' }],
+      structuredContent: {
+        activePath: store.getActivePath() ?? null,
+        recentFiles: store.listRecentPdfs(),
+        contextPdfs: store.discoverContextPdfs(),
+        zoteroStatus,
+      },
+    };
+  },
+);
+
+async function main(): Promise<void> {
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}
+
+main().catch((err) => {
+  console.error('[zotero-pdf-translator] Fatal error:', err);
+  process.exit(1);
+});

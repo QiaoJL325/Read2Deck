@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "reader": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/dist/mcp-server.mjs",
+        "--data-dir=${PLUGIN_DATA}"
+      ],
+      "tools": {
+        "open_pdf_translator": {
+          "eager": true
+        },
+        "zotero_pdf_search": {
+          "eager": true
+        },
+        "translator_get_notes": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

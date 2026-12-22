@@ -1,0 +1,234 @@
+export type TranslationEngine = 'google' | 'llm' | 'deepl' | 'mymemory';
+
+export type TargetLanguage = 'zh-CN' | 'en' | 'zh-TW' | 'ja';
+
+export type HighlightColor = 'yellow' | 'blue' | 'green' | 'pink' | 'purple';
+
+export interface NormalizedRect {
+  /** Normalized [0..1] left coordinate relative to rendered page stage */
+  x: number;
+  /** Normalized [0..1] top coordinate relative to rendered page stage */
+  y: number;
+  /** Normalized [0..1] width relative to rendered page stage */
+  w: number;
+  /** Normalized [0..1] height relative to rendered page stage */
+  h: number;
+}
+
+export interface PdfHighlightNote {
+  id: string;
+  pageNum: number;
+  originalText: string;
+  cleanedText: string;
+  translatedText: string;
+  engine: string;
+  targetLang: TargetLanguage;
+  color: HighlightColor;
+  comment?: string;
+  rects: NormalizedRect[];
+  /** PDF user-space rects [x1, y1, x2, y2] with bottom-left origin for Zotero native PDF annotations */
+  pdfRects?: Array<[number, number, number, number]>;
+  createdAt: number;
+  updatedAt: number;
+  syncedToZotero?: boolean;
+  zoteroNoteKey?: string;
+  zoteroAnnotationKey?: string;
+}
+
+export interface DocHighlightsFile {
+  version: 1;
+  docId: string;
+  sourcePath: string;
+  fileName: string;
+  zoteroItemKey?: string;
+  zoteroAttachmentKey?: string;
+  updatedAt: number;
+  highlights: PdfHighlightNote[];
+}
+
+export interface TranslationHistoryItem {
+  id: string;
+  pageNum: number;
+  originalText: string;
+  cleanedText: string;
+  translatedText: string;
+  engine: string;
+  targetLang: TargetLanguage;
+  cached?: boolean;
+  timestamp: number;
+}
+
+export interface RecentPdfEntry {
+  path: string;
+  fileName: string;
+  openedAt: number;
+  lastPage?: number;
+  zoteroItemKey?: string;
+  zoteroTitle?: string;
+  highlightCount?: number;
+}
+
+export interface ContextPdfEntry {
+  path: string;
+  fileName: string;
+  source: 'uploaded' | 'artifact' | 'conversation';
+  sourceLabel: string;
+  updatedAt: number;
+  highlightCount: number;
+}
+
+export interface TranslatorSettings {
+  engine: TranslationEngine;
+  targetLang: TargetLanguage;
+  /** 'menu' shows [翻译 | 问AI | 引用] choice bar on select; 'auto_translate' pops translation immediately */
+  selectActionMode: 'menu' | 'auto_translate';
+  autoTranslateOnSelect: boolean;
+  cleanPdfLineBreaks: boolean;
+  proxyMode: 'auto' | 'direct' | 'custom';
+  customProxyUrl: string;
+  // Custom OpenAI-compatible LLM settings
+  llmBaseUrl: string;
+  llmApiKey: string;
+  llmModel: string;
+  llmSystemPrompt: string;
+  // DeepL settings
+  deeplApiKey: string;
+  // Zotero integration settings
+  zoteroDataDir: string;
+  zoteroUserId: string;
+  zoteroApiKey: string;
+  zoteroWriteMode: 'auto' | 'web_api' | 'local_sqlite';
+  zoteroAlsoCreatePdfAnnotation: boolean;
+}
+
+export interface ZoteroCollection {
+  collectionID: number;
+  key: string;
+  name: string;
+  parentCollectionID: number | null;
+  parentKey: string | null;
+  itemCount: number;
+  pdfCount: number;
+}
+
+export interface ZoteroAttachmentInfo {
+  itemID: number;
+  key: string;
+  parentItemID: number | null;
+  parentKey: string | null;
+  linkMode: number;
+  contentType: string;
+  rawPath: string;
+  resolvedPath: string | null;
+  fileName: string;
+  exists: boolean;
+}
+
+export interface ZoteroNoteInfo {
+  itemID: number;
+  key: string;
+  parentItemID: number | null;
+  title: string;
+  html: string;
+  plainText: string;
+  dateModified: string;
+}
+
+export interface ZoteroAnnotationInfo {
+  itemID: number;
+  key: string;
+  parentAttachmentID: number;
+  type: number;
+  text: string;
+  comment: string;
+  color: string;
+  pageLabel: string;
+  pageIndex: number;
+  rects: Array<[number, number, number, number]>;
+  dateModified: string;
+}
+
+export interface ZoteroItemSummary {
+  itemID: number;
+  key: string;
+  itemType: string;
+  title: string;
+  authors: string[];
+  authorShort: string;
+  year: string;
+  date: string;
+  publication: string;
+  doi: string;
+  url: string;
+  abstract: string;
+  tags: string[];
+  collectionKeys: string[];
+  collectionNames: string[];
+  dateAdded: string;
+  dateModified: string;
+  hasPdf: boolean;
+  pdfAttachment: ZoteroAttachmentInfo | null;
+  allPdfAttachments: ZoteroAttachmentInfo[];
+  noteCount: number;
+  annotationCount: number;
+}
+
+export interface ZoteroItemDetail extends ZoteroItemSummary {
+  notes: ZoteroNoteInfo[];
+  annotations: ZoteroAnnotationInfo[];
+  citations: {
+    apa: string;
+    gbt: string;
+    bibtex: string;
+  };
+}
+
+export interface ZoteroStatus {
+  available: boolean;
+  dataDir: string;
+  sqlitePath: string;
+  desktopRunning: boolean;
+  localApiReachable: boolean;
+  webApiConfigured: boolean;
+  totalItems: number;
+  totalPdfs: number;
+  totalCollections: number;
+  error?: string;
+}
+
+export interface OpenPdfPayload {
+  docId: string;
+  sourcePath: string;
+  fileName: string;
+  binaryToken: string;
+  totalBytes: number;
+  initialPage: number;
+  highlights: PdfHighlightNote[];
+  zoteroItem: ZoteroItemDetail | null;
+  zoteroStatus: ZoteroStatus;
+  recentFiles: RecentPdfEntry[];
+  contextPdfs: ContextPdfEntry[];
+  settings: PublicTranslatorSettings;
+}
+
+export interface PublicTranslatorSettings extends Omit<TranslatorSettings, 'llmApiKey' | 'deeplApiKey' | 'zoteroApiKey'> {
+  hasLlmApiKey: boolean;
+  llmApiKeyMasked: string;
+  hasDeeplApiKey: boolean;
+  deeplApiKeyMasked: string;
+  hasZoteroApiKey: boolean;
+  zoteroApiKeyMasked: string;
+  detectedSystemProxy: string | null;
+}
+
+export interface TranslateResult {
+  originalText: string;
+  cleanedText: string;
+  translatedText: string;
+  engineUsed: string;
+  targetLang: TargetLanguage;
+  detectedSourceLang?: string;
+  cached: boolean;
+  durationMs: number;
+  fallbackNote?: string;
+}
