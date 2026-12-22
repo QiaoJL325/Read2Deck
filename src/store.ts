@@ -8,6 +8,8 @@ import type {
   ContextPdfEntry,
   DocHighlightsFile,
   LocalQuickPdfEntry,
+  PaperVisualImage,
+  PaperVisualManifest,
   PdfHighlightNote,
   PublicTranslatorSettings,
   RecentPdfEntry,
@@ -164,6 +166,7 @@ export class ReaderStore {
   readonly dataDir: string;
   readonly highlightsDir: string;
   readonly uploadsDir: string;
+  readonly visualsDir: string;
   private readonly settingsPath: string;
   private readonly statePath: string;
   private readonly contextPdfsPath: string;
@@ -173,6 +176,7 @@ export class ReaderStore {
     this.dataDir = dataDir;
     this.highlightsDir = path.join(dataDir, 'highlights');
     this.uploadsDir = path.join(dataDir, 'uploads');
+    this.visualsDir = path.join(dataDir, 'visuals');
     this.settingsPath = path.join(dataDir, 'settings.json');
     this.statePath = path.join(dataDir, 'state.json');
     this.contextPdfsPath = path.join(dataDir, 'context-pdfs.json');
@@ -180,6 +184,7 @@ export class ReaderStore {
 
     fs.mkdirSync(this.highlightsDir, { recursive: true });
     fs.mkdirSync(this.uploadsDir, { recursive: true });
+    fs.mkdirSync(this.visualsDir, { recursive: true });
   }
 
   getSettings(): TranslatorSettings {
@@ -608,6 +613,120 @@ export class ReaderStore {
     const next = this.readAllHistory().filter((it) => it.docId && it.docId !== docId);
     this.writeAllHistory(next);
     return next;
+  }
+
+  private resolveVisualDocDir(docId: string): string {
+    const safeId = docId.replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!safeId || safeId.length < 4) {
+      throw new Error(`无效的文档标识 docId: ${docId}`);
+    }
+    return path.join(this.visualsDir, safeId);
+  }
+
+  loadPaperVisuals(docId: string): PaperVisualManifest | null {
+    try {
+      const dir = this.resolveVisualDocDir(docId);
+      const manifestPath = path.join(dir, 'manifest.json');
+      if (!fs.existsSync(manifestPath)) return null;
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as PaperVisualManifest;
+      if (!parsed || typeof parsed !== 'object') return null;
+
+      const validImg = (img?: PaperVisualImage): PaperVisualImage | undefined => {
+        if (!img?.path || !fs.existsSync(img.path)) return undefined;
+        if (!Number.isFinite(img.width) || !Number.isFinite(img.height) || img.width <= 0 || img.height <= 0) {
+          return undefined;
+        }
+        return img;
+      };
+
+      const cover = validImg(parsed.cover);
+      const figures = Array.isArray(parsed.figures)
+        ? parsed.figures.map((f) => validImg(f)).filter((f): f is PaperVisualImage => Boolean(f))
+        : [];
+      if (!cover && figures.length === 0) return null;
+
+      return {
+        version: 1,
+        docId: parsed.docId || docId,
+        sourcePath: parsed.sourcePath || '',
+        updatedAt: parsed.updatedAt || Date.now(),
+        cover,
+        figures,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  savePaperVisual(params: {
+    docId: string;
+    sourcePath: string;
+    kind: 'cover' | 'figure' | 'page';
+    pageNum: number;
+    width: number;
+    height: number;
+    base64: string;
+    ext?: 'jpg' | 'png';
+    caption?: string;
+    label?: string;
+    index?: number;
+    replaceFigures?: boolean;
+  }): PaperVisualManifest {
+    const dir = this.resolveVisualDocDir(params.docId);
+    fs.mkdirSync(dir, { recursive: true });
+
+    const cleanB64 = params.base64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+    const buf = Buffer.from(cleanB64, 'base64');
+    if (buf.length === 0 || buf.length > 6 * 1024 * 1024) {
+      throw new Error('视觉图像大小无效（需在 1 B 至 6 MB 之间）');
+    }
+
+    const ext = params.ext === 'png' ? 'png' : 'jpg';
+    const existing = this.loadPaperVisuals(params.docId) ?? {
+      version: 1 as const,
+      docId: params.docId,
+      sourcePath: params.sourcePath,
+      updatedAt: Date.now(),
+      figures: [],
+    };
+    existing.sourcePath = params.sourcePath || existing.sourcePath;
+    existing.updatedAt = Date.now();
+
+    if (params.kind === 'cover') {
+      const filePath = path.join(dir, `cover.${ext}`);
+      fs.writeFileSync(filePath, buf);
+      existing.cover = {
+        path: filePath,
+        width: Math.max(1, Math.round(params.width)),
+        height: Math.max(1, Math.round(params.height)),
+        pageNum: Math.max(1, Math.floor(params.pageNum || 1)),
+        kind: 'cover',
+        label: params.label?.trim() || 'PDF P.1',
+        caption: params.caption?.trim() || undefined,
+      };
+    } else {
+      const idx = Math.max(0, Math.floor(params.index ?? 0));
+      const pg = Math.max(1, Math.floor(params.pageNum || 1));
+      const filePath = path.join(dir, `${params.kind}-p${pg}-${idx}.${ext}`);
+      fs.writeFileSync(filePath, buf);
+      const entry: PaperVisualImage = {
+        path: filePath,
+        width: Math.max(1, Math.round(params.width)),
+        height: Math.max(1, Math.round(params.height)),
+        pageNum: pg,
+        kind: params.kind,
+        label: params.label?.trim() || (params.kind === 'figure' ? `P.${pg} 原图` : `P.${pg}`),
+        caption: params.caption?.trim() || undefined,
+      };
+      const baseFigs = params.replaceFigures ? [] : existing.figures.filter((f) => f.path !== filePath);
+      baseFigs.push(entry);
+      baseFigs.sort((a, b) => a.pageNum - b.pageNum || a.path.localeCompare(b.path));
+      existing.figures = baseFigs.slice(0, 6);
+    }
+
+    const manifestPath = path.join(dir, 'manifest.json');
+    fs.writeFileSync(manifestPath, JSON.stringify(existing, null, 2), 'utf8');
+    return existing;
   }
 }
 

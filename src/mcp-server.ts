@@ -50,7 +50,7 @@ import type {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.5.0';
 const APP_URI = `ui://zotero-pdf-translator/app-v${APP_VERSION}.html`;
 const LEGACY_APP_URI = 'ui://zotero-pdf-translator/app.html';
 const DEFAULT_CHUNK_BYTES = 512 * 1024;
@@ -541,9 +541,9 @@ server.registerTool(
       presenter: z.string().optional().describe('可选：汇报人姓名'),
       dateStr: z.string().optional().describe('可选：汇报日期（默认当天 YYYY-MM-DD）'),
       theme: z
-        .enum(['academic_navy', 'nature_teal', 'minimal_slate', 'dark_tech'])
+        .enum(['norman_editorial', 'academic_navy', 'nature_teal', 'minimal_slate', 'dark_tech'])
         .optional()
-        .describe('可选：PPT 学术配色主题（academic_navy | nature_teal | minimal_slate | dark_tech）'),
+        .describe('可选：PPT 学术配色主题（norman_editorial 学术青墨默认 | academic_navy | nature_teal | minimal_slate | dark_tech）'),
       language: z
         .enum(['zh', 'bilingual', 'en'])
         .optional()
@@ -553,6 +553,7 @@ server.registerTool(
         .optional()
         .describe('可选：产出内容（both 同时生成 PPT+结构化笔记，默认 | ppt 仅 PPT | notes 仅结构化笔记）'),
       includeZoteroAnnotations: z.boolean().optional().describe('可选：是否合并 Zotero PDF 原生标注（默认 true）'),
+      includeOriginalVisuals: z.boolean().optional().describe('可选：是否自动嵌入已缓存的论文真实首页与原图（默认 true）'),
       useLlmSynthesis: z.boolean().optional().describe('可选：是否调用插件内配置的 LLM API 进一步提炼（默认 false）'),
       outputDir: z.string().optional().describe('可选：输出目录（默认保存到桌面「文献组会汇报」文件夹）'),
       outputBaseName: z.string().optional().describe('可选：输出文件基础名（不含扩展名）'),
@@ -602,7 +603,7 @@ server.registerTool(
       };
     }
 
-    const theme: PptThemeId = args?.theme || 'academic_navy';
+    const theme: PptThemeId = args?.theme || 'norman_editorial';
     const language: ReportLanguage = args?.language || 'zh';
     const outputMode: ReportOutputMode = args?.outputMode || 'both';
     const dateStr = args?.dateStr?.trim() || formatTodayDate();
@@ -678,6 +679,10 @@ server.registerTool(
       plan = enhanced.plan;
       usedLlm = enhanced.usedLlm;
       llmWarning = enhanced.warning;
+    }
+
+    if (args?.includeOriginalVisuals === false) {
+      plan.papers = plan.papers.map((p) => ({ ...p, coverImage: undefined, figures: [] }));
     }
 
     const outDir = path.resolve(args?.outputDir?.trim() || store.getLastExportDir() || resolveDefaultExportDir());
@@ -1609,6 +1614,77 @@ server.registerTool(
 );
 
 server.registerTool(
+  'reader_prepare_pdf_stream',
+  {
+    description: 'App-only: prepare a read-only binary stream token for a local PDF without changing active tab or recent files.',
+    inputSchema: {
+      path: z.string().min(1),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ path: rawPath }) => {
+    const info = validateLocalPdf(rawPath);
+    const binaryToken = registerBinaryToken(info.absPath);
+    return {
+      content: [{ type: 'text' as const, text: info.docId }],
+      structuredContent: {
+        docId: info.docId,
+        sourcePath: info.absPath,
+        binaryToken,
+        totalBytes: info.size,
+      },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_save_paper_visuals',
+  {
+    description: 'App-only: persist captured PDF Page 1 cover or cropped original paper figure images for PPT embedding.',
+    inputSchema: {
+      docId: z.string().min(4),
+      sourcePath: z.string().min(1),
+      kind: z.enum(['cover', 'figure', 'page']),
+      pageNum: z.number().int().min(1).nullish(),
+      width: z.number().min(1),
+      height: z.number().min(1),
+      base64: z.string().min(16),
+      ext: z.enum(['jpg', 'png']).nullish(),
+      caption: z.string().max(300).nullish(),
+      label: z.string().max(80).nullish(),
+      index: z.number().int().min(0).nullish(),
+      replaceFigures: z.boolean().nullish(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async (args) => {
+    const manifest = store.savePaperVisual({
+      docId: args.docId,
+      sourcePath: args.sourcePath,
+      kind: args.kind,
+      pageNum: args.pageNum ?? 1,
+      width: args.width,
+      height: args.height,
+      base64: args.base64,
+      ext: args.ext ?? 'jpg',
+      caption: args.caption ?? undefined,
+      label: args.label ?? undefined,
+      index: args.index ?? 0,
+      replaceFigures: Boolean(args.replaceFigures),
+    });
+    return {
+      content: [{ type: 'text' as const, text: 'saved' }],
+      structuredContent: {
+        ok: true,
+        hasCoverVisual: Boolean(manifest.cover),
+        figureCount: manifest.figures.length,
+        manifest,
+      },
+    };
+  },
+);
+
+server.registerTool(
   'reader_studio_list_papers',
   {
     description: 'App-only: list all papers with saved highlights or Zotero annotations for the Meeting PPT & Notes Studio.',
@@ -1660,10 +1736,11 @@ server.registerTool(
       subtitle: z.string().optional(),
       presenter: z.string().optional(),
       dateStr: z.string().optional(),
-      theme: z.enum(['academic_navy', 'nature_teal', 'minimal_slate', 'dark_tech']).optional(),
+      theme: z.enum(['norman_editorial', 'academic_navy', 'nature_teal', 'minimal_slate', 'dark_tech']).optional(),
       language: z.enum(['zh', 'bilingual', 'en']).optional(),
       outputMode: z.enum(['both', 'ppt', 'notes']).optional(),
       includeZoteroAnnotations: z.boolean().optional(),
+      includeOriginalVisuals: z.boolean().optional(),
       colors: z.array(z.enum(['yellow', 'blue', 'green', 'pink', 'purple'])).optional(),
       useLlmSynthesis: z.boolean().optional(),
       saveStrategy: z.enum(['quick', 'dialog']).optional(),
@@ -1688,7 +1765,7 @@ server.registerTool(
       throw new Error('请至少勾选 1 篇包含重点标注的文献。');
     }
 
-    const theme: PptThemeId = input.theme || 'academic_navy';
+    const theme: PptThemeId = input.theme || 'norman_editorial';
     const language: ReportLanguage = input.language || 'zh';
     const outputMode: ReportOutputMode = input.outputMode || 'both';
     const dateStr = input.dateStr?.trim() || formatTodayDate();
@@ -1710,6 +1787,10 @@ server.registerTool(
       plan = enhanced.plan;
       usedLlm = enhanced.usedLlm;
       llmWarning = enhanced.warning;
+    }
+
+    if (input.includeOriginalVisuals === false) {
+      plan.papers = plan.papers.map((p) => ({ ...p, coverImage: undefined, figures: [] }));
     }
 
     const notesMarkdown = renderStructuredNotesMarkdown(plan, selected);

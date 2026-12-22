@@ -15,6 +15,6 @@
 3. **多文献组会汇报 PPT 与结构化笔记生成联动**：
    - 当用户要求根据多篇 PDF 文献中的划重点部分制作**组会汇报 PPT (.pptx)** 或**多文献结构化笔记 (.md)**，或侧栏面板发送了带有 `[多文献组会PPT与笔记]` 标记的消息时：
      1. 若提示中未附完整高亮，先调用 `translator_get_notes({ includeHighlights: true, includeZoteroAnnotations: true })` 读取跨文献的全部高亮、译文、批注与 Zotero 元数据。
-     2. 结合学术汇报最佳实践深度提炼每篇文献的 `coreTakeaway`、精炼幻灯片要点（`bullets`）、跨文献横向对比矩阵（`comparisonRows`）、综合启发（`synthesisInsights`）与组会讨论问题（`discussionQuestions`），确保忠实于原文数据且不编造未提及的指标。
-     3. 调用 `translator_generate_meeting_ppt`（传入提炼后的 `customPlan` 与可选的 `customNotesMarkdown`、用户偏好的 `theme` 与 `language`）渲染输出可直接用于组会汇报的 16:9 `.pptx` 与结构化 `.md` 笔记。
+     2. 结合现代学术编辑排版规范深度提炼每篇文献的结论导向标题（`shortTitle`）、核心结论句（`coreTakeaway`，与首条要点互补而非逐字重复）、精炼证据要点（`bullets`，每条 35–85 字、保留精确数值/单位/对照与适用边界）、各列互不重复的跨文献横向对比矩阵（`comparisonRows`）、综合创新启发（`synthesisInsights`）、组会讨论问题（`discussionQuestions`）以及自然流畅的口头讲稿（`speakerNotes`），严格忠实于原文数据且绝不编造未提及的指标。
+     3. 调用 `translator_generate_meeting_ppt`（默认推荐 `norman_editorial` 学术青墨主题，传入提炼后的 `customPlan` 与可选的 `customNotesMarkdown`、用户偏好的 `theme` 与 `language`）渲染输出可直接用于组会汇报的 16:9 学术编辑风 `.pptx`（自动嵌入已缓存的论文真实首页与原图）与结构化 `.md` 笔记。
      4. 若环境中可用 `office_link` 工具，对生成的 `.pptx` 路径调用 `office_link` 返回可点击的侧栏预览链接（注意遵守 Office 文件不使用 `file:///` 链接的规则），便于用户直接在右侧边栏逐页审阅 PPT。

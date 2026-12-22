@@ -3563,17 +3563,35 @@ html, body {
   margin-top: 2px;
 }
 
-/* 4-Theme Visual Selector Cards */
+/* 5-Theme Visual Selector Cards */
 .studio-theme-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 7px;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 680px) {
+  .studio-theme-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (max-width: 460px) {
   .studio-theme-grid {
     grid-template-columns: repeat(2, 1fr);
   }
+}
+
+.theme-rec-tag {
+  display: inline-block;
+  margin-left: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(8, 127, 140, 0.14);
+  color: #087f8c;
+  font-size: 9px;
+  font-weight: 700;
+  vertical-align: middle;
 }
 
 .studio-theme-card {

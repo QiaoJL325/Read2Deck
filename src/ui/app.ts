@@ -77,7 +77,7 @@ interface OutlineEntry {
 // ---------------------------------------------------------------------------
 // MCP App SDK setup (handlers registered BEFORE connect!)
 // ---------------------------------------------------------------------------
-const app = new App({ name: '文献划词翻译', version: '1.4.1' }, {}, { autoResize: false });
+const app = new App({ name: '文献划词翻译', version: '1.5.0' }, {}, { autoResize: false });
 const pdfAssetCache = new Map<string, Uint8Array>();
 
 const HIGHLIGHT_SWATCH_HEX: Record<HighlightColor, string> = {
@@ -388,6 +388,7 @@ const studioDateInput = $<HTMLInputElement>('studio-date');
 const studioOutputMode = $<HTMLSelectElement>('studio-output-mode');
 const studioLanguage = $<HTMLSelectElement>('studio-language');
 const studioThemeGrid = $<HTMLDivElement>('studio-theme-grid');
+const studioIncludeVisuals = $<HTMLInputElement>('studio-include-visuals');
 const studioUseLlm = $<HTMLInputElement>('studio-use-llm');
 const studioLlmStatus = $<HTMLSpanElement>('studio-llm-status');
 const studioOpenSettingsLink = $<HTMLButtonElement>('studio-open-settings-link');
@@ -469,7 +470,8 @@ let studioSelectedDocIds = new Set<string>();
 let studioExcludedHlIds = new Set<string>();
 let studioExpandedDocIds = new Set<string>();
 let studioActiveColors = new Set<HighlightColor>(['yellow', 'blue', 'green', 'pink', 'purple']);
-let studioTheme: PptThemeId = 'academic_navy';
+let studioTheme: PptThemeId = 'norman_editorial';
+const capturedCoverDocIds = new Set<string>();
 let studioDefaultExportDir = '';
 let studioHasLlm = false;
 let studioLlmModel = '';
@@ -1471,6 +1473,15 @@ async function renderPage(meta: PageMeta): Promise<void> {
 
     meta.renderedScale = scale;
     renderPageHighlights(meta);
+    if (meta.pageNum === 1 && currentDoc && !capturedCoverDocIds.has(currentDoc.docId)) {
+      const snapDocId = currentDoc.docId;
+      const snapSourcePath = currentDoc.sourcePath;
+      const snapCanvas = meta.canvas;
+      capturedCoverDocIds.add(snapDocId);
+      window.setTimeout(() => {
+        void captureAndUploadPageCover(snapDocId, snapSourcePath, snapCanvas);
+      }, 280);
+    }
   } catch (err) {
     console.warn(`[pdf-translator] render page ${meta.pageNum} error:`, err);
   } finally {
@@ -3442,6 +3453,523 @@ function collectStudioSelectionPayload() {
   return papersPayload;
 }
 
+// ---------------------------------------------------------------------------
+// Real PDF Page-1 Cover & Original Figure Extraction (Zero Native Deps)
+// ---------------------------------------------------------------------------
+interface NormBox {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  label?: string;
+  caption?: string;
+}
+
+function mulAffine(m1: number[], m2: number[]): number[] {
+  return [
+    m1[0] * m2[0] + m1[2] * m2[1],
+    m1[1] * m2[0] + m1[3] * m2[1],
+    m1[0] * m2[2] + m1[2] * m2[3],
+    m1[1] * m2[2] + m1[3] * m2[3],
+    m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+    m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+  ];
+}
+
+function applyAffine(m: number[], x: number, y: number): [number, number] {
+  return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+}
+
+function encodeCanvasJpeg(
+  srcCanvas: HTMLCanvasElement,
+  maxDim: number,
+  quality = 0.9,
+): { base64: string; width: number; height: number } | null {
+  const sw = srcCanvas.width;
+  const sh = srcCanvas.height;
+  if (sw < 16 || sh < 16) return null;
+  const ratio = Math.min(1, maxDim / Math.max(sw, sh));
+  const dw = Math.max(1, Math.round(sw * ratio));
+  const dh = Math.max(1, Math.round(sh * ratio));
+  const out = document.createElement('canvas');
+  out.width = dw;
+  out.height = dh;
+  const ctx = out.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, dw, dh);
+  ctx.drawImage(srcCanvas, 0, 0, dw, dh);
+  const dataUrl = out.toDataURL('image/jpeg', quality);
+  const comma = dataUrl.indexOf(',');
+  if (comma < 0) return null;
+  return { base64: dataUrl.slice(comma + 1), width: dw, height: dh };
+}
+
+function cropAndTrimCanvas(
+  pageCanvas: HTMLCanvasElement,
+  box: NormBox,
+  padPx = 12,
+): HTMLCanvasElement | null {
+  const pw = pageCanvas.width;
+  const ph = pageCanvas.height;
+  const sx = Math.max(0, Math.floor(box.x1 * pw));
+  const sy = Math.max(0, Math.floor(box.y1 * ph));
+  const sw = Math.min(pw - sx, Math.ceil((box.x2 - box.x1) * pw));
+  const sh = Math.min(ph - sy, Math.ceil((box.y2 - box.y1) * ph));
+  if (sw < 80 || sh < 60) return null;
+
+  const raw = document.createElement('canvas');
+  raw.width = sw;
+  raw.height = sh;
+  const rctx = raw.getContext('2d');
+  if (!rctx) return null;
+  rctx.fillStyle = '#ffffff';
+  rctx.fillRect(0, 0, sw, sh);
+  rctx.drawImage(pageCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+
+  // Trim excess pure-white outer margin cleanly while preserving axes & tick labels
+  try {
+    const imgData = rctx.getImageData(0, 0, sw, sh).data;
+    let minX = sw;
+    let minY = sh;
+    let maxX = 0;
+    let maxY = 0;
+    const step = sw * sh > 600_000 ? 2 : 1;
+    let nonWhite = 0;
+    let sampled = 0;
+    for (let y = 0; y < sh; y += step) {
+      for (let x = 0; x < sw; x += step) {
+        sampled++;
+        const i = (y * sw + x) * 4;
+        if (imgData[i] < 244 || imgData[i + 1] < 244 || imgData[i + 2] < 244) {
+          nonWhite++;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    // Reject nearly blank crops (< 1.5% ink)
+    if (sampled === 0 || nonWhite / sampled < 0.015 || maxX <= minX + 40 || maxY <= minY + 35) {
+      return null;
+    }
+    const cw = Math.min(sw, maxX - minX + 1);
+    const ch = Math.min(sh, maxY - minY + 1);
+    const trimmed = document.createElement('canvas');
+    trimmed.width = cw + padPx * 2;
+    trimmed.height = ch + padPx * 2;
+    const tctx = trimmed.getContext('2d');
+    if (!tctx) return raw;
+    tctx.fillStyle = '#ffffff';
+    tctx.fillRect(0, 0, trimmed.width, trimmed.height);
+    tctx.drawImage(raw, minX, minY, cw, ch, padPx, padPx, cw, ch);
+    return trimmed;
+  } catch {
+    return raw;
+  }
+}
+
+async function captureAndUploadPageCover(
+  docId: string,
+  sourcePath: string,
+  canvas: HTMLCanvasElement,
+): Promise<void> {
+  try {
+    const encoded = encodeCanvasJpeg(canvas, 1180, 0.9);
+    if (!encoded) return;
+    await callToolJson('reader_save_paper_visuals', {
+      docId,
+      sourcePath,
+      kind: 'cover',
+      pageNum: 1,
+      width: encoded.width,
+      height: encoded.height,
+      base64: encoded.base64,
+      ext: 'jpg',
+      label: 'PDF P.1',
+    });
+  } catch {
+    // Non-blocking background cover caching
+  }
+}
+
+async function detectFiguresOnPage(pdfPage: pdfjsLib.PDFPageProxy): Promise<NormBox[]> {
+  const vp = pdfPage.getViewport({ scale: 1 });
+  const pw = Math.max(1, vp.width);
+  const ph = Math.max(1, vp.height);
+  const vpMat = Array.from(vp.transform);
+
+  // Strategy 1: Raster Image XObject CTM tracking & multi-panel clustering
+  const rawImgBoxes: NormBox[] = [];
+  try {
+    const opList = await pdfPage.getOperatorList();
+    const OPS = pdfjsLib.OPS;
+    const stack: number[][] = [];
+    let ctm = [1, 0, 0, 1, 0, 0];
+
+    for (let i = 0; i < opList.fnArray.length; i++) {
+      const fn = opList.fnArray[i];
+      const args = opList.argsArray[i];
+      if (fn === OPS.save) {
+        stack.push([...ctm]);
+      } else if (fn === OPS.restore) {
+        ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+      } else if (fn === OPS.transform && Array.isArray(args) && args.length >= 6) {
+        ctm = mulAffine(ctm, args as number[]);
+      } else if (fn === OPS.paintFormXObjectBegin) {
+        stack.push([...ctm]);
+        if (Array.isArray(args) && Array.isArray(args[0]) && args[0].length >= 6) {
+          ctm = mulAffine(ctm, args[0] as number[]);
+        }
+      } else if (fn === OPS.paintFormXObjectEnd) {
+        ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+      } else if (
+        fn === OPS.paintImageXObject ||
+        fn === OPS.paintInlineImageXObject ||
+        fn === OPS.paintImageMaskXObject ||
+        fn === OPS.paintImageXObjectRepeat
+      ) {
+        const full = mulAffine(vpMat, ctm);
+        const pts = [
+          applyAffine(full, 0, 0),
+          applyAffine(full, 1, 0),
+          applyAffine(full, 0, 1),
+          applyAffine(full, 1, 1),
+        ];
+        const x1 = Math.max(0, Math.min(1, Math.min(...pts.map((p) => p[0])) / pw));
+        const x2 = Math.max(0, Math.min(1, Math.max(...pts.map((p) => p[0])) / pw));
+        const y1 = Math.max(0, Math.min(1, Math.min(...pts.map((p) => p[1])) / ph));
+        const y2 = Math.max(0, Math.min(1, Math.max(...pts.map((p) => p[1])) / ph));
+        const bw = x2 - x1;
+        const bh = y2 - y1;
+        // Filter tiny icons, publisher header badges, extreme rules, or full-page scan wrappers
+        if (bw < 0.1 || bh < 0.06) continue;
+        if (bw > 0.96 && bh > 0.94) continue;
+        if (y2 < 0.085 && bh < 0.09) continue;
+        if (bw / Math.max(0.001, bh) > 9.5 || bh / Math.max(0.001, bw) > 8.5) continue;
+        rawImgBoxes.push({ x1, y1, x2, y2 });
+      }
+    }
+  } catch {
+    // Ignore operator-list errors on malformed PDFs
+  }
+
+  // Merge adjacent/overlapping raster panels into unified multi-panel figures
+  const clusters: NormBox[] = rawImgBoxes.map((b) => ({ ...b }));
+  let merged = true;
+  while (merged) {
+    merged = false;
+    for (let i = 0; i < clusters.length; i++) {
+      for (let j = i + 1; j < clusters.length; j++) {
+        const a = clusters[i];
+        const b = clusters[j];
+        const gapX = Math.max(0, Math.max(a.x1 - b.x2, b.x1 - a.x2));
+        const gapY = Math.max(0, Math.max(a.y1 - b.y2, b.y1 - a.y2));
+        if (gapX <= 0.055 && gapY <= 0.06) {
+          clusters[i] = {
+            x1: Math.min(a.x1, b.x1),
+            y1: Math.min(a.y1, b.y1),
+            x2: Math.max(a.x2, b.x2),
+            y2: Math.max(a.y2, b.y2),
+          };
+          clusters.splice(j, 1);
+          merged = true;
+          break;
+        }
+      }
+      if (merged) break;
+    }
+  }
+
+  // Keep only substantial scientific figure clusters
+  const validClusters: NormBox[] = clusters
+    .filter((c) => c.x2 - c.x1 >= 0.25 && c.y2 - c.y1 >= 0.14 && (c.x2 - c.x1) * (c.y2 - c.y1) >= 0.055)
+    .map((c) => ({
+      x1: Math.max(0.02, c.x1 - 0.028),
+      y1: Math.max(0.02, c.y1 - 0.022),
+      x2: Math.min(0.98, c.x2 + 0.028),
+      y2: Math.min(0.98, c.y2 + 0.022),
+    }));
+
+  // Strategy 2: Caption-anchored label matching & pure-vector figure detection
+  try {
+    const tc = await pdfPage.getTextContent();
+    interface TextLine {
+      y: number;
+      yBottom: number;
+      x1: number;
+      x2: number;
+      text: string;
+    }
+    const lineBuckets: TextLine[] = [];
+    for (const rawItem of tc.items as Array<{ str?: string; transform?: number[]; width?: number; height?: number }>) {
+      const str = (rawItem.str || '').trim();
+      if (!str || !Array.isArray(rawItem.transform) || rawItem.transform.length < 6) continue;
+      const [vx, vy] = applyAffine(vpMat, rawItem.transform[4], rawItem.transform[5]);
+      const hPx = Math.abs(rawItem.height || rawItem.transform[3] || 9);
+      const wPx = Math.abs(rawItem.width || str.length * 4.5);
+      const ny = Math.max(0, Math.min(1, (vy - hPx) / ph));
+      const nyBot = Math.max(0, Math.min(1, vy / ph));
+      const nx1 = Math.max(0, Math.min(1, vx / pw));
+      const nx2 = Math.max(0, Math.min(1, (vx + wPx) / pw));
+
+      const bucket = lineBuckets.find((l) => Math.abs(l.y - ny) < 0.0085 && Math.abs(l.x1 - nx1) < 0.45);
+      if (bucket) {
+        bucket.x1 = Math.min(bucket.x1, nx1);
+        bucket.x2 = Math.max(bucket.x2, nx2);
+        bucket.yBottom = Math.max(bucket.yBottom, nyBot);
+        bucket.text = `${bucket.text} ${str}`.trim();
+      } else {
+        lineBuckets.push({ y: ny, yBottom: nyBot, x1: nx1, x2: nx2, text: str });
+      }
+    }
+    lineBuckets.sort((a, b) => a.y - b.y || a.x1 - b.x1);
+
+    const captionRegex = /^(Fig\.?|Figure|Scheme|Chart)\s*(\d+[a-z]?)\s*[|.:—–-]/i;
+    for (let li = 0; li < lineBuckets.length; li++) {
+      const ln = lineBuckets[li];
+      const m = ln.text.match(captionRegex);
+      if (!m) continue;
+      const figLabel = `${m[1].replace(/\.?$/, '.')} ${m[2]}`.replace(/^Figure\./i, 'Figure');
+      const nextLn = lineBuckets[li + 1];
+      const captionRaw =
+        nextLn && nextLn.y - ln.yBottom < 0.022 && Math.abs(nextLn.x1 - ln.x1) < 0.08
+          ? `${ln.text} ${nextLn.text}`
+          : ln.text;
+      const cleanCap = captionRaw.replace(captionRegex, '').trim().slice(0, 110);
+
+      // Caption-first full multi-panel figure region (unioned with any overlapping raster panels above it!)
+      const capFullWidth = ln.x2 - ln.x1 > 0.42 || (ln.x1 < 0.16 && ln.x2 > 0.55);
+      let figX1 = capFullWidth ? 0.045 : Math.max(0.03, ln.x1 - 0.02);
+      let figX2 = capFullWidth ? 0.955 : Math.min(0.97, Math.max(ln.x2 + 0.04, ln.x1 + 0.44));
+      let figY1 = 0.075;
+      for (let prev = li - 1; prev >= 0; prev--) {
+        const pl = lineBuckets[prev];
+        if (pl.yBottom >= ln.y - 0.02) continue;
+        // Stop at regular body-text prose line above the graphic region
+        const overlapsX = pl.x2 > figX1 + 0.05 && pl.x1 < figX2 - 0.05;
+        const looksLikeProse =
+          pl.text.length >= 48 &&
+          pl.x2 - pl.x1 >= 0.34 &&
+          /[a-z]{4,}\s+[a-z]{3,}\s+[a-z]{3,}/i.test(pl.text);
+        if (overlapsX && looksLikeProse) {
+          figY1 = Math.min(ln.y - 0.04, pl.yBottom + 0.01);
+          break;
+        }
+      }
+      const figY2 = Math.max(figY1 + 0.05, ln.y - 0.008);
+
+      // Union with any raster sub-panels lying inside/above this caption so mixed vector+raster Nature/Joule figures stay 100% intact!
+      const matchedRasters = validClusters.filter(
+        (c) => c.y2 <= ln.y + 0.05 && c.y1 >= figY1 - 0.06 && c.x2 >= figX1 && c.x1 <= figX2,
+      );
+      if (matchedRasters.length > 0) {
+        for (const r of matchedRasters) {
+          figX1 = Math.min(figX1, r.x1);
+          figY1 = Math.min(figY1, r.y1);
+          figX2 = Math.max(figX2, r.x2);
+        }
+        // Remove partial sub-panel clusters now subsumed by the complete caption-anchored figure
+        for (const r of matchedRasters) {
+          const rIdx = validClusters.indexOf(r);
+          if (rIdx >= 0) validClusters.splice(rIdx, 1);
+        }
+      }
+
+      if (figY2 - figY1 >= 0.17 && figX2 - figX1 >= 0.3) {
+        validClusters.push({
+          x1: figX1,
+          y1: figY1,
+          x2: figX2,
+          y2: figY2,
+          label: figLabel,
+          caption: cleanCap,
+        });
+      }
+    }
+  } catch {
+    // Ignore caption parsing errors
+  }
+
+  // Sort: captioned real figures first, then largest visual area; de-overlap
+  validClusters.sort((a, b) => {
+    const capDiff = (b.label ? 1 : 0) - (a.label ? 1 : 0);
+    if (capDiff !== 0) return capDiff;
+    return (b.x2 - b.x1) * (b.y2 - b.y1) - (a.x2 - a.x1) * (a.y2 - a.y1);
+  });
+
+  const picked: NormBox[] = [];
+  for (const cand of validClusters) {
+    const overlapsPicked = picked.some((p) => {
+      const ix = Math.max(0, Math.min(p.x2, cand.x2) - Math.max(p.x1, cand.x1));
+      const iy = Math.max(0, Math.min(p.y2, cand.y2) - Math.max(p.y1, cand.y1));
+      const inter = ix * iy;
+      const area = Math.max(0.001, (cand.x2 - cand.x1) * (cand.y2 - cand.y1));
+      return inter / area > 0.35;
+    });
+    if (!overlapsPicked) picked.push(cand);
+    if (picked.length >= 2) break;
+  }
+  return picked;
+}
+
+async function streamPdfBytesSilent(binaryToken: string, totalBytes: number): Promise<Uint8Array> {
+  const out = new Uint8Array(totalBytes);
+  let offset = 0;
+  const CHUNK = 512 * 1024;
+  while (offset < totalBytes) {
+    const chunk = await callToolJson<{ base64: string; bytesRead: number; eof: boolean }>('reader_load_chunk', {
+      binaryToken,
+      offset,
+      length: CHUNK,
+    });
+    if (chunk.bytesRead <= 0) break;
+    const bytes = base64ToUint8Array(chunk.base64);
+    out.set(bytes, offset);
+    offset += bytes.length;
+    if (chunk.eof) break;
+  }
+  return offset === totalBytes ? out : out.subarray(0, offset);
+}
+
+async function extractVisualsForStudioPapers(
+  selectedPapers: StudioPaperSummary[],
+  onStatus: (msg: string) => void,
+): Promise<void> {
+  for (const [idx, paper] of selectedPapers.entries()) {
+    const needCover = !paper.hasCoverVisual;
+    const needFigures = (paper.figureCount ?? 0) === 0;
+    if (!needCover && !needFigures) continue;
+    if (!paper.sourcePath) continue;
+
+    onStatus(`正在提取文献 [${idx + 1}/${selectedPapers.length}] 真实首页与原文图表…`);
+
+    let tempTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
+    let targetDoc: pdfjsLib.PDFDocumentProxy | null = null;
+
+    try {
+      if (currentDoc?.docId === paper.docId && pdfDoc) {
+        targetDoc = pdfDoc;
+      } else {
+        const prep = await callToolJson<{ docId: string; binaryToken: string; totalBytes: number }>(
+          'reader_prepare_pdf_stream',
+          { path: paper.sourcePath },
+        );
+        const bytes = await streamPdfBytesSilent(prep.binaryToken, prep.totalBytes);
+        tempTask = pdfjsLib.getDocument({
+          data: bytes,
+          cMapUrl: 'cMapUrl/',
+          cMapPacked: true,
+          standardFontDataUrl: 'standardFontDataUrl/',
+          // @ts-expect-error PDF.js v6 custom binary data factory
+          CMapReaderFactory: McpBinaryDataFactory,
+          StandardFontDataFactory: McpBinaryDataFactory,
+        });
+        targetDoc = await tempTask.promise;
+      }
+
+      if (!targetDoc) continue;
+
+      // 1. Real PDF Page 1 Cover
+      if (needCover) {
+        const p1 = await targetDoc.getPage(1);
+        const baseVp = p1.getViewport({ scale: 1 });
+        const coverScale = Math.min(2.0, 1180 / Math.max(1, Math.max(baseVp.width, baseVp.height)));
+        const vp1 = p1.getViewport({ scale: coverScale });
+        const c1 = document.createElement('canvas');
+        c1.width = Math.max(1, Math.floor(vp1.width));
+        c1.height = Math.max(1, Math.floor(vp1.height));
+        const ctx1 = c1.getContext('2d');
+        if (ctx1) {
+          ctx1.fillStyle = '#ffffff';
+          ctx1.fillRect(0, 0, c1.width, c1.height);
+          await p1.render({ canvas: c1, canvasContext: ctx1, viewport: vp1 }).promise;
+          const enc = encodeCanvasJpeg(c1, 1180, 0.9);
+          if (enc) {
+            await callToolJson('reader_save_paper_visuals', {
+              docId: paper.docId,
+              sourcePath: paper.sourcePath,
+              kind: 'cover',
+              pageNum: 1,
+              width: enc.width,
+              height: enc.height,
+              base64: enc.base64,
+              ext: 'jpg',
+              label: 'PDF P.1',
+            });
+            paper.hasCoverVisual = true;
+            capturedCoverDocIds.add(paper.docId);
+          }
+        }
+      }
+
+      // 2. Real Original Scientific Figures (scan main-text pages 2..7 + highlighted pages so Fig. 1 / Fig. 2 are always found!)
+      if (needFigures) {
+        const hlPages = Array.from(new Set(paper.highlights.map((h) => h.pageNum).filter((n) => n >= 2)));
+        const candidatePages = Array.from(
+          new Set([...hlPages, 3, 4, 2, 5, 6, 7].filter((n) => n >= 1 && n <= targetDoc!.numPages)),
+        ).slice(0, 7);
+
+        let savedFigs = 0;
+        for (const pgNum of candidatePages) {
+          if (savedFigs >= 3) break;
+          const pdfPage = await targetDoc.getPage(pgNum);
+          const figBoxes = await detectFiguresOnPage(pdfPage);
+          if (figBoxes.length === 0) continue;
+
+          // Render this page at crisp 2.0× resolution for vector-sharp axes & labels
+          const baseVp = pdfPage.getViewport({ scale: 1 });
+          const hiScale = Math.min(2.2, 1680 / Math.max(1, Math.max(baseVp.width, baseVp.height)));
+          const hiVp = pdfPage.getViewport({ scale: hiScale });
+          const pgCanvas = document.createElement('canvas');
+          pgCanvas.width = Math.max(1, Math.floor(hiVp.width));
+          pgCanvas.height = Math.max(1, Math.floor(hiVp.height));
+          const pctx = pgCanvas.getContext('2d');
+          if (!pctx) continue;
+          pctx.fillStyle = '#ffffff';
+          pctx.fillRect(0, 0, pgCanvas.width, pgCanvas.height);
+          await pdfPage.render({ canvas: pgCanvas, canvasContext: pctx, viewport: hiVp }).promise;
+
+          for (const [fIdx, box] of figBoxes.entries()) {
+            if (savedFigs >= 3) break;
+            const cropped = cropAndTrimCanvas(pgCanvas, box, 12);
+            if (!cropped) continue;
+            const enc = encodeCanvasJpeg(cropped, 1400, 0.92);
+            if (!enc) continue;
+            await callToolJson('reader_save_paper_visuals', {
+              docId: paper.docId,
+              sourcePath: paper.sourcePath,
+              kind: 'figure',
+              pageNum: pgNum,
+              width: enc.width,
+              height: enc.height,
+              base64: enc.base64,
+              ext: 'jpg',
+              label: box.label || `P.${pgNum} 原文实图`,
+              caption: box.caption || undefined,
+              index: fIdx,
+              replaceFigures: savedFigs === 0,
+            });
+            savedFigs += 1;
+          }
+        }
+        paper.figureCount = savedFigs;
+      }
+    } catch (err) {
+      console.warn('[pdf-translator] extractVisuals skipped for paper:', paper.fileName, err);
+    } finally {
+      if (tempTask) {
+        try {
+          await tempTask.destroy();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+}
+
 async function runStudioGenerate(): Promise<void> {
   if (studioGenerating) return;
   const papersPayload = collectStudioSelectionPayload();
@@ -3454,9 +3982,20 @@ async function runStudioGenerate(): Promise<void> {
   studioGenerating = true;
   studioBtnGenerate.disabled = true;
   studioBtnAskChatAi.disabled = true;
-  studioBtnGenerate.textContent = studioUseLlm.checked ? '正在大模型提炼并排版…' : '正在生成 PPT 与笔记…';
 
   try {
+    const mode = studioOutputMode.value as ReportOutputMode;
+    if (studioIncludeVisuals.checked && (mode === 'both' || mode === 'ppt')) {
+      const selectedSummaries = studioPapers.filter((p) =>
+        papersPayload.some((sel) => sel.docId === p.docId),
+      );
+      await extractVisualsForStudioPapers(selectedSummaries, (msg) => {
+        studioBtnGenerate.textContent = msg;
+      });
+    }
+
+    studioBtnGenerate.textContent = studioUseLlm.checked ? '正在大模型提炼并排版…' : '正在生成 PPT 与笔记…';
+
     const res = await callToolJson<StudioGenerateResult>('reader_studio_generate', {
       papers: papersPayload,
       extraPaths: openTabs.map((t) => t.path),
@@ -3466,8 +4005,9 @@ async function runStudioGenerate(): Promise<void> {
       dateStr: studioDateInput.value.trim() || undefined,
       theme: studioTheme,
       language: studioLanguage.value as ReportLanguage,
-      outputMode: studioOutputMode.value as ReportOutputMode,
+      outputMode: mode,
       includeZoteroAnnotations: studioIncludeZotero.checked,
+      includeOriginalVisuals: studioIncludeVisuals.checked,
       colors: Array.from(studioActiveColors),
       useLlmSynthesis: studioUseLlm.checked && studioHasLlm,
       saveStrategy: studioSaveStrategy.value as 'quick' | 'dialog',
@@ -3497,11 +4037,29 @@ async function sendStudioToChatAi(): Promise<void> {
     return;
   }
 
+  // Pre-extract real PDF Page 1 + original figures so AI-generated PPT also embeds crisp paper visuals!
+  if (studioIncludeVisuals.checked && studioOutputMode.value !== 'notes') {
+    studioBtnAskChatAi.disabled = true;
+    const origText = studioBtnAskChatAi.textContent;
+    try {
+      await extractVisualsForStudioPapers(
+        chosenPapers.map((x) => x.paper),
+        (msg) => {
+          studioBtnAskChatAi.textContent = msg;
+        },
+      );
+    } finally {
+      studioBtnAskChatAi.textContent = origText;
+      studioBtnAskChatAi.disabled = false;
+    }
+  }
+
   const themeLabels: Record<PptThemeId, string> = {
-    academic_navy: '学术深蓝 (academic_navy)',
-    nature_teal: 'Nature 青绿 (nature_teal)',
-    minimal_slate: '极简灰白 (minimal_slate)',
-    dark_tech: '深邃暗黑 (dark_tech)',
+    norman_editorial: '学术青墨 · Norman 风 (norman_editorial)',
+    academic_navy: '经典墨蓝 (academic_navy)',
+    nature_teal: 'Nature 期刊青 (nature_teal)',
+    minimal_slate: '瑞士极简 (minimal_slate)',
+    dark_tech: '暗场报告厅 (dark_tech)',
   };
   const langLabel =
     studioLanguage.value === 'en'
@@ -4117,7 +4675,7 @@ function bindEvents(): void {
   studioOutputMode.addEventListener('change', () => updateStudioCountersAndTitle());
   studioThemeGrid.querySelectorAll<HTMLButtonElement>('.studio-theme-card').forEach((card) => {
     card.addEventListener('click', () => {
-      studioTheme = (card.dataset.themeId || 'academic_navy') as PptThemeId;
+      studioTheme = (card.dataset.themeId || 'norman_editorial') as PptThemeId;
       studioThemeGrid.querySelectorAll('.studio-theme-card').forEach((c) => c.classList.toggle('active', c === card));
     });
   });

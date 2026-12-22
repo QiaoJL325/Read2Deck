@@ -230,7 +230,7 @@ try {
 
   console.log('2. Checking MCP App UI resource...');
   const resources = await client.listResources();
-  const appRes = resources.resources.find((r) => r.uri === 'ui://zotero-pdf-translator/app-v1.4.1.html');
+  const appRes = resources.resources.find((r) => r.uri === 'ui://zotero-pdf-translator/app-v1.5.0.html');
   assert.ok(appRes, 'Versioned UI resource must be registered');
   assert.equal(appRes.mimeType, 'text/html;profile=mcp-app');
   assert.ok(
@@ -263,6 +263,8 @@ try {
   assert.ok(html.includes('id="zotero-guide-backdrop"'), 'Zotero sync actionable guidance modal must be present');
   assert.ok(html.includes('id="studio-backdrop"'), 'Meeting PPT Studio modal must be present');
   assert.ok(html.includes('id="studio-theme-grid"'), 'Meeting PPT theme selector must be present');
+  assert.ok(html.includes('data-theme-id="norman_editorial"'), 'Norman editorial default PPT theme must be present');
+  assert.ok(html.includes('id="studio-include-visuals"'), 'Original PDF cover & figure extraction toggle must be present');
   assert.ok(html.includes('id="studio-btn-generate"'), 'Meeting PPT generate button must be present');
   console.log(`   OK: app.html is ${(Buffer.byteLength(html, 'utf8') / (1024 * 1024)).toFixed(2)} MiB`);
 
@@ -270,12 +272,14 @@ try {
   const tools = await client.listTools();
   const openTool = tools.tools.find((t) => t.name === 'open_pdf_translator');
   assert.ok(openTool, 'open_pdf_translator must be registered');
-  assert.equal(openTool._meta?.ui?.resourceUri, 'ui://zotero-pdf-translator/app-v1.4.1.html');
+  assert.equal(openTool._meta?.ui?.resourceUri, 'ui://zotero-pdf-translator/app-v1.5.0.html');
   const entrypoints = openTool._meta?.['com.google.antigravity/ui']?.entrypoints;
   assert.ok(Array.isArray(entrypoints) && entrypoints.length === 2, 'aux_pane and global entrypoints required');
   assert.ok(tools.tools.some((t) => t.name === 'zotero_pdf_search'));
   assert.ok(tools.tools.some((t) => t.name === 'translator_get_notes'));
   assert.ok(tools.tools.some((t) => t.name === 'translator_generate_meeting_ppt'));
+  assert.ok(tools.tools.some((t) => t.name === 'reader_prepare_pdf_stream'));
+  assert.ok(tools.tools.some((t) => t.name === 'reader_save_paper_visuals'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_studio_list_papers'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_studio_generate'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_open_local_path'));
@@ -628,12 +632,59 @@ try {
   assert.ok(allNotes.structuredContent.papers.length >= 2, 'Should discover >= 2 papers with highlights');
   assert.ok(allNotes.content[0].text.includes('核心效率突破'), 'Should include detailed highlight comments');
 
-  // 9b. App Studio list & quick generate (bilingual + nature_teal)
+  // 9a-2. Cache a real tiny PNG cover + original figure for doc1 & verify reader_prepare_pdf_stream + media embedding!
+  const tinyPngB64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+  const prepStream = await client.callTool({
+    name: 'reader_prepare_pdf_stream',
+    arguments: { path: doc.sourcePath },
+  });
+  assert.ok(prepStream.structuredContent.binaryToken, 'reader_prepare_pdf_stream must return a binaryToken');
+
+  const saveCover = await client.callTool({
+    name: 'reader_save_paper_visuals',
+    arguments: {
+      docId: doc.docId,
+      sourcePath: doc.sourcePath,
+      kind: 'cover',
+      pageNum: 1,
+      width: 800,
+      height: 1040,
+      base64: tinyPngB64,
+      ext: 'png',
+      label: 'PDF P.1',
+    },
+  });
+  assert.equal(saveCover.structuredContent.hasCoverVisual, true);
+
+  const saveFig = await client.callTool({
+    name: 'reader_save_paper_visuals',
+    arguments: {
+      docId: doc.docId,
+      sourcePath: doc.sourcePath,
+      kind: 'figure',
+      pageNum: 1,
+      width: 960,
+      height: 540,
+      base64: tinyPngB64,
+      ext: 'png',
+      label: 'Fig. 1',
+      caption: 'Device architecture and PCE benchmark.',
+      index: 0,
+      replaceFigures: true,
+    },
+  });
+  assert.equal(saveFig.structuredContent.figureCount, 1);
+
+  // 9b. App Studio list & quick generate (bilingual + norman_editorial with embedded real visuals)
   const studioList = await client.callTool({
     name: 'reader_studio_list_papers',
     arguments: { includeZoteroAnnotatedPapers: true },
   });
   assert.ok(studioList.structuredContent.papers.length >= 2, 'Studio must list both highlighted papers');
+  const listedDoc1 = studioList.structuredContent.papers.find((p) => p.docId === doc.docId);
+  assert.equal(listedDoc1?.hasCoverVisual, true, 'Listed paper should report cached cover visual');
+  assert.equal(listedDoc1?.figureCount, 1, 'Listed paper should report cached figure count');
 
   const genRes = await client.callTool({
     name: 'reader_studio_generate',
@@ -644,9 +695,10 @@ try {
       ],
       reportTitle: '光伏高效稳定器件前沿组会汇报',
       presenter: '测试课题组',
-      theme: 'nature_teal',
+      theme: 'norman_editorial',
       language: 'bilingual',
       outputMode: 'both',
+      includeOriginalVisuals: true,
       saveStrategy: 'quick',
       outputDir: tmpExportDir,
     },
@@ -670,7 +722,9 @@ try {
   assert.ok(zip.file('ppt/slides/slide1.xml'), 'PPTX must contain slide1.xml');
   assert.ok(zip.file('ppt/notesSlides/notesSlide1.xml'), 'PPTX must contain speaker notes XML');
   const slideFiles = Object.keys(zip.files).filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k));
+  const mediaFiles = Object.keys(zip.files).filter((k) => /^ppt\/media\/image[\w-]+\.(png|jpe?g)$/i.test(k));
   assert.equal(slideFiles.length, g.slideCount, 'Actual slide XML count must match reported slideCount');
+  assert.ok(mediaFiles.length >= 2, `Expected >= 2 embedded cover/figure media assets, got ${mediaFiles.length}`);
   let allSlideXml = '';
   for (const sf of slideFiles) {
     allSlideXml += await zip.file(sf).async('string');
@@ -678,6 +732,7 @@ try {
   assert.ok(allSlideXml.includes('光伏高效稳定器件前沿组会汇报'), 'Cover title must exist in slide XML');
   assert.ok(allSlideXml.includes('20.8%'), 'Extracted quantitative metric must appear on paper slide');
   assert.ok(allSlideXml.includes('多篇文献横向对比矩阵'), 'Comparison matrix slide must be generated for >= 2 papers');
+  assert.ok(!allSlideXml.includes('*Nature Energy*'), 'Markdown asterisks around journal names must be converted to real italic runs');
 
   // Validate structured Markdown notes content
   const mdText = fs.readFileSync(g.notesPath, 'utf8');

@@ -220,7 +220,7 @@
                 <span class="welcome-z">Z</span>
               </div>
               <div class="welcome-title-col">
-                <h1>文献划词翻译阅读器 <span class="ver-badge">v1.4.1</span></h1>
+                <h1>文献划词翻译阅读器 <span class="ver-badge">v1.5.0</span></h1>
                 <p class="welcome-sub">侧栏学术 PDF 精读 · 鼠标拖选即刻翻译或直接向 AI 提问 · 与 Zotero 7 双向联动</p>
               </div>
             </div>
@@ -542,7 +542,7 @@
     <div id="settings-backdrop" class="modal-backdrop hidden">
       <div class="modal-card" role="dialog" aria-label="设置">
         <div class="modal-head">
-          <h2>翻译引擎、阅读体验与 Zotero 联动设置 <span class="ver-badge">v1.4.1</span></h2>
+          <h2>翻译引擎、阅读体验与 Zotero 联动设置 <span class="ver-badge">v1.5.0</span></h2>
           <button id="btn-settings-close" class="icon-btn">✕</button>
         </div>
         <div class="modal-body">
@@ -784,52 +784,65 @@
             </div>
 
             <div class="set-section">
-              <h3>PPT 学术配色主题（16:9 宽屏可编辑，自动附带双语演讲备注）</h3>
+              <h3>PPT 学术编辑配色主题（16:9 宽屏可编辑 · 蒸馏 Norman 学术排版规范）</h3>
               <div id="studio-theme-grid" class="studio-theme-grid">
-                <button type="button" class="studio-theme-card active" data-theme-id="academic_navy">
-                  <div class="theme-mini-slide" style="background:#F8FAFC;border-color:#DCE4F0">
-                    <div class="tms-head" style="background:#1B365D"></div>
-                    <div class="tms-bar" style="background:#2563EB"></div>
-                    <div class="tms-cards"><span style="background:#FFFFFF;border-left:3px solid #D97706"></span><span style="background:#FFFFFF;border-left:3px solid #2563EB"></span></div>
+                <button type="button" class="studio-theme-card active" data-theme-id="norman_editorial">
+                  <div class="theme-mini-slide" style="background:#F8FAFC;border-color:#D5E0E8">
+                    <div class="tms-head" style="background:#087F8C;height:8%"></div>
+                    <div class="tms-bar" style="background:#172B4D"></div>
+                    <div class="tms-cards"><span style="background:#FFFFFF;border:1px solid #D5E0E8"></span><span style="background:#EEF5F7;border-top:2px solid #087F8C"></span></div>
                   </div>
-                  <div class="theme-card-name">学术深蓝</div>
-                  <div class="theme-card-sub">经典答辩 / 组会</div>
+                  <div class="theme-card-name">学术青墨 <span class="theme-rec-tag">推荐</span></div>
+                  <div class="theme-card-sub">Norman 科研编辑风</div>
+                </button>
+                <button type="button" class="studio-theme-card" data-theme-id="academic_navy">
+                  <div class="theme-mini-slide" style="background:#FAFBFD;border-color:#D4DFEE">
+                    <div class="tms-head" style="background:#13294B"></div>
+                    <div class="tms-bar" style="background:#1D4ED8"></div>
+                    <div class="tms-cards"><span style="background:#FFFFFF;border-left:3px solid #B45309"></span><span style="background:#EEF3FA;border-left:3px solid #1D4ED8"></span></div>
+                  </div>
+                  <div class="theme-card-name">经典墨蓝</div>
+                  <div class="theme-card-sub">稳重答辩 / 组会</div>
                 </button>
                 <button type="button" class="studio-theme-card" data-theme-id="nature_teal">
-                  <div class="theme-mini-slide" style="background:#F6FAFA;border-color:#D5E8E8">
-                    <div class="tms-head" style="background:#0F4C5C"></div>
-                    <div class="tms-bar" style="background:#0D9488"></div>
-                    <div class="tms-cards"><span style="background:#FFFFFF;border-left:3px solid #E07A5F"></span><span style="background:#FFFFFF;border-left:3px solid #0D9488"></span></div>
+                  <div class="theme-mini-slide" style="background:#F7FAF9;border-color:#CEE0DE">
+                    <div class="tms-head" style="background:#0E7C7B;height:8%"></div>
+                    <div class="tms-bar" style="background:#0B3C49"></div>
+                    <div class="tms-cards"><span style="background:#FFFFFF;border:1px solid #CEE0DE"></span><span style="background:#E8F3F2;border-top:2px solid #C85A32"></span></div>
                   </div>
-                  <div class="theme-card-name">Nature 青绿</div>
-                  <div class="theme-card-sub">顶刊清新科研风</div>
+                  <div class="theme-card-name">Nature 青</div>
+                  <div class="theme-card-sub">顶刊清新学术风</div>
                 </button>
                 <button type="button" class="studio-theme-card" data-theme-id="minimal_slate">
-                  <div class="theme-mini-slide" style="background:#F9FAFB;border-color:#E2E8F0">
-                    <div class="tms-head" style="background:#1E293B"></div>
-                    <div class="tms-bar" style="background:#4F46E5"></div>
-                    <div class="tms-cards"><span style="background:#FFFFFF;border-left:3px solid #4F46E5"></span><span style="background:#FFFFFF;border-left:3px solid #0EA5E9"></span></div>
+                  <div class="theme-mini-slide" style="background:#FAF9F6;border-color:#DDDAD1">
+                    <div class="tms-head" style="background:#18181B;height:8%"></div>
+                    <div class="tms-bar" style="background:#3730A3"></div>
+                    <div class="tms-cards"><span style="background:#FFFFFF;border:1px solid #DDDAD1"></span><span style="background:#F0EEE8;border-top:2px solid #3730A3"></span></div>
                   </div>
-                  <div class="theme-card-name">极简灰白</div>
+                  <div class="theme-card-name">瑞士极简</div>
                   <div class="theme-card-sub">克制留白高对比</div>
                 </button>
                 <button type="button" class="studio-theme-card" data-theme-id="dark_tech">
-                  <div class="theme-mini-slide" style="background:#0F172A;border-color:#334155">
-                    <div class="tms-head" style="background:#090E1A"></div>
-                    <div class="tms-bar" style="background:#38BDF8"></div>
-                    <div class="tms-cards"><span style="background:#1E293B;border-left:3px solid #A78BFA"></span><span style="background:#1E293B;border-left:3px solid #38BDF8"></span></div>
+                  <div class="theme-mini-slide" style="background:#0D1526;border-color:#273A58">
+                    <div class="tms-head" style="background:#38BDF8;height:8%"></div>
+                    <div class="tms-bar" style="background:#7DD3FC"></div>
+                    <div class="tms-cards"><span style="background:#111C31;border-top:2px solid #38BDF8"></span><span style="background:#142138;border-top:2px solid #F59E0B"></span></div>
                   </div>
-                  <div class="theme-card-name">深邃暗黑</div>
-                  <div class="theme-card-sub">暗场投影报告厅</div>
+                  <div class="theme-card-name">暗场报告厅</div>
+                  <div class="theme-card-sub">深色投影大屏</div>
                 </button>
               </div>
             </div>
 
             <div class="set-section">
-              <h3>智能提炼与保存位置</h3>
+              <h3>原文视觉、智能提炼与保存位置</h3>
+              <label class="check-row">
+                <input id="studio-include-visuals" type="checkbox" checked />
+                <span>🖼️ 自动提取论文真实首页（封面展示）与正文原图嵌入 PPT（保留原比例与清晰坐标，推荐）</span>
+              </label>
               <label class="check-row">
                 <input id="studio-use-llm" type="checkbox" />
-                <span>✨ 启用已配置的大模型 API 深度精炼要点与跨文献对比</span>
+                <span>✨ 启用已配置的大模型 API 深度精炼结论句、三线表对比与口头讲稿</span>
               </label>
               <div class="studio-llm-hint-row">
                 <span id="studio-llm-status" class="muted">正在检查大模型配置…</span>

@@ -1,6 +1,6 @@
 {
   "name": "zotero-pdf-translator",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Antigravity MCP App plugin for side-pane academic PDF select-to-translate, direct Ask-AI reading, Zotero 7 library integration, and multi-paper group meeting PPTX & structured notes generation.",
   "license": "MIT",
   "author": "QiaoJL325 <qq0711072024@163.com>",

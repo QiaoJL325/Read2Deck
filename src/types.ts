@@ -252,13 +252,37 @@ export interface TranslateResult {
   fallbackNote?: string;
 }
 
-export type PptThemeId = 'academic_navy' | 'nature_teal' | 'minimal_slate' | 'dark_tech';
+export type PptThemeId =
+  | 'norman_editorial'
+  | 'academic_navy'
+  | 'nature_teal'
+  | 'minimal_slate'
+  | 'dark_tech';
 
 export type ReportLanguage = 'zh' | 'bilingual' | 'en';
 
 export type ReportOutputMode = 'both' | 'ppt' | 'notes';
 
 export type HighlightSemanticCategory = 'finding' | 'method' | 'data' | 'question' | 'background';
+
+export interface PaperVisualImage {
+  path: string;
+  width: number;
+  height: number;
+  pageNum: number;
+  kind: 'cover' | 'figure' | 'page';
+  caption?: string;
+  label?: string;
+}
+
+export interface PaperVisualManifest {
+  version: 1;
+  docId: string;
+  sourcePath: string;
+  updatedAt: number;
+  cover?: PaperVisualImage;
+  figures: PaperVisualImage[];
+}
 
 export interface StudioHighlightItem {
   id: string;
@@ -294,6 +318,9 @@ export interface StudioPaperSummary {
   updatedAt: number;
   pluginHighlightCount: number;
   zoteroAnnotationCount: number;
+  hasCoverVisual?: boolean;
+  figureCount?: number;
+  visuals?: PaperVisualManifest;
   highlights: StudioHighlightItem[];
 }
 
@@ -313,8 +340,12 @@ export interface MeetingSlidePaperSection {
   shortTitle: string;
   citationLine: string;
   doi?: string;
+  abstractSnippet?: string;
+  tags?: string[];
   keyMetrics: string[];
   coreTakeaway: string;
+  coverImage?: PaperVisualImage;
+  figures?: PaperVisualImage[];
   bullets: MeetingSlideBullet[];
   speakerNotes: string;
 }
