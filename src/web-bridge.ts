@@ -67,6 +67,7 @@ function buildCompanionShellHtml(opts: {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Read2Deck · Codex Companion</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%235CE1E6'/%3E%3Cstop offset='1' stop-color='%231D4ED8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='6' y='6' width='116' height='116' rx='28' fill='%23141923'/%3E%3Cg transform='rotate(-14 53 59)'%3E%3Crect x='29' y='25' width='48' height='68' rx='10' fill='%23fff' fill-opacity='.18'/%3E%3C/g%3E%3Cg transform='rotate(-5 64 68.5)'%3E%3Crect x='34' y='42.5' width='60' height='46' rx='10' fill='url(%23g)'/%3E%3C/g%3E%3Crect x='41' y='61' width='62' height='41' rx='10' fill='%23fff'/%3E%3Crect x='51' y='71' width='18' height='5' rx='2.5' fill='%230B57D0'/%3E%3Cpath d='M97.5 23.5C98.4 29.4 100.8 31.9 106.7 32.7 100.8 33.6 98.4 36 97.5 41.9 96.7 36 94.2 33.6 88.3 32.7 94.2 31.9 96.7 29.4 97.5 23.5Z' fill='%237DD3FC'/%3E%3C/svg%3E" />
   <style>
     html, body {
       margin: 0;

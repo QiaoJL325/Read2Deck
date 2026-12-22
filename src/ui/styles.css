@@ -1313,6 +1313,20 @@ body {
   text-align: center;
 }
 
+.welcome-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+}
+
+.welcome-logo {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  display: block;
+}
+
 .welcome-heading {
   margin: 0;
   font-size: clamp(24px, 3.8vw, 30px);

@@ -2242,7 +2242,7 @@ function updateStagedContextIndicators(): void {
   const count = stagedContextBlocks.length;
   btnRibbonStaged.classList.toggle('hidden', count === 0 || !canUpdateContext);
   if (count > 0) {
-    btnRibbonStaged.textContent = `📎 已引用 ${count} 段 ✕`;
+    btnRibbonStaged.textContent = `已引用 ${count} 段 ×`;
   }
   askAiStagedRow.classList.toggle('hidden', count === 0 || !canUpdateContext);
   askAiStagedChips.innerHTML = '';
@@ -3846,7 +3846,7 @@ function renderStudioPapersList(): void {
             <button type="button" class="mini-btn act-save-role">保存备注</button>
             ${
               p.sourcePath && !previewDigest
-                ? '<button type="button" class="mini-btn mini-btn-accent act-parse-ref">🔍 解析摘要</button>'
+                ? '<button type="button" class="mini-btn mini-btn-accent act-parse-ref">解析摘要</button>'
                 : ''
             }
           </div>

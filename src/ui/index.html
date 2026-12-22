@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Read2Deck — 文献划词翻译阅读器</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%235CE1E6'/%3E%3Cstop offset='1' stop-color='%231D4ED8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='6' y='6' width='116' height='116' rx='28' fill='%23141923'/%3E%3Cg transform='rotate(-14 53 59)'%3E%3Crect x='29' y='25' width='48' height='68' rx='10' fill='%23fff' fill-opacity='.18'/%3E%3C/g%3E%3Cg transform='rotate(-5 64 68.5)'%3E%3Crect x='34' y='42.5' width='60' height='46' rx='10' fill='url(%23g)'/%3E%3C/g%3E%3Crect x='41' y='61' width='62' height='41' rx='10' fill='%23fff'/%3E%3Crect x='51' y='71' width='18' height='5' rx='2.5' fill='%230B57D0'/%3E%3Cpath d='M97.5 23.5C98.4 29.4 100.8 31.9 106.7 32.7 100.8 33.6 98.4 36 97.5 41.9 96.7 36 94.2 33.6 88.3 32.7 94.2 31.9 96.7 29.4 97.5 23.5Z' fill='%237DD3FC'/%3E%3C/svg%3E" />
   <style>
 /*__INLINE_CSS__*/
   </style>
@@ -69,16 +70,16 @@
       <!-- Borderless Inline Page & Zoom Controls -->
       <div id="doc-controls" class="tb-group tb-center hidden">
         <div class="inline-nav-group">
-          <button id="btn-prev-page" class="icon-btn" title="上一页 ([)">‹</button>
+          <button id="btn-prev-page" class="icon-btn" title="上一页 ([)" aria-label="上一页"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.8 3.6 5.4 8l4.4 4.4"/></svg></button>
           <input id="page-input" class="page-input" type="text" value="1" aria-label="页码" />
           <span id="page-total" class="page-total">/ 1</span>
-          <button id="btn-next-page" class="icon-btn" title="下一页 (])">›</button>
+          <button id="btn-next-page" class="icon-btn" title="下一页 (])" aria-label="下一页"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 3.6 10.6 8l-4.4 4.4"/></svg></button>
         </div>
         <span class="tb-sep"></span>
         <div class="inline-nav-group">
-          <button id="btn-zoom-out" class="icon-btn" title="缩小 (Ctrl+-)">−</button>
+          <button id="btn-zoom-out" class="icon-btn" title="缩小 (Ctrl+-)" aria-label="缩小"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 8h9"/></svg></button>
           <button id="btn-zoom-fit" class="btn-zoom-readout" title="重置适应宽度 (Ctrl+0)">100%</button>
-          <button id="btn-zoom-in" class="icon-btn" title="放大 (Ctrl++)">+</button>
+          <button id="btn-zoom-in" class="icon-btn" title="放大 (Ctrl++)" aria-label="放大"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
         </div>
       </div>
 
@@ -181,7 +182,7 @@
             <button id="btn-zotero-refresh" class="icon-btn" title="刷新 Zotero 数据库">
               <svg viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 9a5.5 5.5 0 1 1-1.4-3.7M14.5 3.8v2.5H12"/></svg>
             </button>
-            <button id="btn-zotero-close" class="icon-btn" title="收起抽屉">✕</button>
+            <button id="btn-zotero-close" class="icon-btn" title="收起抽屉" aria-label="收起抽屉"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
           </div>
         </div>
 
@@ -225,16 +226,54 @@
           <svg viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="8" r="4.6"/><path d="m11.6 11.6 3.1 3.1"/></svg>
           <input id="find-bar-input" type="text" placeholder="查找当前 PDF 文本 (Enter)…" />
           <span id="find-bar-count" class="find-count"></span>
-          <button id="find-bar-prev" class="icon-btn" title="上一处 (Shift+Enter)">↑</button>
-          <button id="find-bar-next" class="icon-btn" title="下一处 (Enter)">↓</button>
+          <button id="find-bar-prev" class="icon-btn" title="上一处 (Shift+Enter)" aria-label="上一处"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 9.8 8 5.6l4.2 4.2"/></svg></button>
+          <button id="find-bar-next" class="icon-btn" title="下一处 (Enter)" aria-label="下一处"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 6.2 8 10.4l4.2-4.2"/></svg></button>
           <button id="find-bar-all" class="text-action-btn" title="在侧栏查看全部匹配片段">列表</button>
-          <button id="find-bar-close" class="icon-btn" title="关闭 (Esc)">✕</button>
+          <button id="find-bar-close" class="icon-btn" title="关闭 (Esc)" aria-label="关闭"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
         </div>
 
         <!-- Calm Gemini-Style Welcome Hub -->
         <section id="welcome-view">
           <div class="welcome-center">
-            <h1 class="welcome-heading">Read2Deck</h1>
+            <div class="welcome-brand">
+              <svg class="welcome-logo" viewBox="0 0 128 128" width="34" height="34" fill="none" aria-hidden="true">
+                <defs>
+                  <radialGradient id="wl-bg" cx="30%" cy="16%" r="90%">
+                    <stop offset="0%" stop-color="#273145"/>
+                    <stop offset="52%" stop-color="#141923"/>
+                    <stop offset="100%" stop-color="#0B0E14"/>
+                  </radialGradient>
+                  <linearGradient id="wl-rim" x1="14" y1="6" x2="114" y2="122" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.26"/>
+                    <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+                    <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.22"/>
+                  </linearGradient>
+                  <linearGradient id="wl-mid" x1="30" y1="38" x2="98" y2="92" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#5CE1E6"/>
+                    <stop offset="48%" stop-color="#3B82F6"/>
+                    <stop offset="100%" stop-color="#1D4ED8"/>
+                  </linearGradient>
+                  <linearGradient id="wl-deck" x1="41" y1="61" x2="103" y2="102" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#FFFFFF"/>
+                    <stop offset="100%" stop-color="#DCE9FE"/>
+                  </linearGradient>
+                </defs>
+                <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#wl-bg)"/>
+                <rect x="6.75" y="6.75" width="114.5" height="114.5" rx="27.25" stroke="url(#wl-rim)" stroke-width="1.5"/>
+                <g transform="rotate(-14 53 59)">
+                  <rect x="29" y="25" width="48" height="68" rx="10" fill="#FFFFFF" fill-opacity="0.14" stroke="#FFFFFF" stroke-opacity="0.23" stroke-width="1.3"/>
+                </g>
+                <g transform="rotate(-5 64 68.5)">
+                  <rect x="34" y="42.5" width="60" height="46" rx="10" fill="url(#wl-mid)"/>
+                  <rect x="34.6" y="43.1" width="58.8" height="44.8" rx="9.4" stroke="#FFFFFF" stroke-opacity="0.30" stroke-width="1.2"/>
+                </g>
+                <rect x="41" y="61" width="62" height="41" rx="10" fill="url(#wl-deck)"/>
+                <path d="M41 71C41 65.477 45.477 61 51 61H83L65 102H51C45.477 102 41 97.523 41 92V71Z" fill="#0B57D0" fill-opacity="0.07"/>
+                <rect x="51" y="71" width="18" height="4.5" rx="2.25" fill="#0B57D0"/>
+                <path d="M97.5 23.5C98.35 29.4 100.8 31.85 106.7 32.7C100.8 33.55 98.35 36 97.5 41.9C96.65 36 94.2 33.55 88.3 32.7C94.2 31.85 96.65 29.4 97.5 23.5Z" fill="#7DD3FC"/>
+              </svg>
+              <h1 class="welcome-heading">Read2Deck</h1>
+            </div>
             <p class="welcome-sub">拖入或打开 PDF 论文，即可划词翻译、向 AI 提问、联动 Zotero 与制作组会 PPT</p>
 
             <!-- Gemini Pill Input Bar -->
@@ -302,7 +341,7 @@
           </button>
           <button class="insp-tab" data-tab="zotero">文献</button>
           <button class="insp-tab" data-tab="outline">目录</button>
-          <button id="btn-inspector-close" class="icon-btn insp-close" title="收起抽屉">✕</button>
+          <button id="btn-inspector-close" class="icon-btn insp-close" title="收起抽屉" aria-label="收起抽屉"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
         </div>
 
         <!-- Tab 1: Highlights & Translations -->
@@ -387,7 +426,7 @@
           <strong>向对话 AI 提问</strong>
           <span id="ask-ai-page-badge" class="pop-page-badge">P.1</span>
         </div>
-        <button id="ask-ai-close" class="icon-btn" title="关闭 (Esc)">✕</button>
+        <button id="ask-ai-close" class="icon-btn" title="关闭 (Esc)" aria-label="关闭"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
       </div>
 
       <div class="pop-body">
@@ -452,9 +491,9 @@
           <button id="pop-clean-toggle" class="pop-chip active" title="自动合并 PDF 断行与连字符">修断行</button>
         </div>
         <div class="pop-win-btns">
-          <button id="pop-retranslate" class="icon-btn" title="重新翻译">↻</button>
-          <button id="pop-pin" class="icon-btn" title="固定浮窗">📌</button>
-          <button id="pop-close" class="icon-btn" title="关闭 (Esc)">✕</button>
+          <button id="pop-retranslate" class="icon-btn" title="重新翻译" aria-label="重新翻译"><svg viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 9a5.5 5.5 0 1 1-1.4-3.7M14.5 3.8v2.5H12"/></svg></button>
+          <button id="pop-pin" class="icon-btn" title="固定浮窗" aria-label="固定浮窗"><svg viewBox="0 0 18 18" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 3.2 14.8 6.8 12.6 9l.4 2.4-2.2 2.2-2.6-2.6-4.2 4.2M7.4 10.6 4.8 8 7 5.8 9.4 6.2 11.2 3.2Z"/></svg></button>
+          <button id="pop-close" class="icon-btn" title="关闭 (Esc)" aria-label="关闭"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
         </div>
       </div>
 
@@ -518,7 +557,7 @@
             <h2>偏好与联动设置</h2>
             <span class="modal-sub">Read2Deck · v1.8.0</span>
           </div>
-          <button id="btn-settings-close" class="icon-btn">✕</button>
+          <button id="btn-settings-close" class="icon-btn" aria-label="关闭"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
         </div>
         <div class="modal-body">
           <div class="set-section">
@@ -671,8 +710,8 @@
             <span id="studio-selection-pill" class="modal-sub">已选 0 篇 · 0 条重点</span>
           </div>
           <div class="drawer-header-actions">
-            <button id="btn-studio-refresh" class="icon-btn" title="重新扫描文献">↻</button>
-            <button id="btn-studio-close" class="icon-btn" title="关闭 (Esc)">✕</button>
+            <button id="btn-studio-refresh" class="icon-btn" title="重新扫描文献" aria-label="重新扫描文献"><svg viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 9a5.5 5.5 0 1 1-1.4-3.7M14.5 3.8v2.5H12"/></svg></button>
+            <button id="btn-studio-close" class="icon-btn" title="关闭 (Esc)" aria-label="关闭"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
           </div>
         </div>
 
@@ -732,7 +771,7 @@
                 <div class="studio-ref-picker-head-actions">
                   <button id="studio-z-confirm" type="button" class="btn btn-primary btn-sm" disabled>添加已选 (0)</button>
                   <button id="studio-local-refresh" type="button" class="text-action-btn hidden">刷新桌面</button>
-                  <button id="studio-ref-picker-close" type="button" class="icon-btn" title="收起">✕</button>
+                  <button id="studio-ref-picker-close" type="button" class="icon-btn" title="收起" aria-label="收起"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
                 </div>
               </div>
 
@@ -937,7 +976,7 @@
       <div class="modal-card zotero-guide-card" role="dialog" aria-label="同步笔记到 Zotero">
         <div class="modal-head">
           <h2>同步到 Zotero</h2>
-          <button id="zotero-guide-close" class="icon-btn" title="关闭 (Esc)">✕</button>
+          <button id="zotero-guide-close" class="icon-btn" title="关闭 (Esc)" aria-label="关闭"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
         </div>
         <div class="modal-body">
           <div id="zotero-guide-desc" class="info-box">
