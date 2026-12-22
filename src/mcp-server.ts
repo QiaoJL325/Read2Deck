@@ -12,18 +12,41 @@ import {
 } from '@modelcontextprotocol/ext-apps/server';
 import {
   computeDocId,
+  openLocalPathInOs,
   openNativePdfPicker,
   ReaderStore,
   resolveDataDir,
+  resolveDefaultExportDir,
   sanitizeReadableFileName,
   sanitizeSlug,
+  saveNativeFileDialog,
   saveNativeMarkdownDialog,
   toPublicSettings,
   validateLocalPdf,
 } from './store.js';
+import {
+  buildLocalDeckPlan,
+  collectStudioPapers,
+  enhanceDeckPlanWithLlm,
+  filterSelectedPapers,
+  formatTodayDate,
+  PPT_THEMES,
+  renderDeckPlanToPptx,
+  renderStructuredNotesMarkdown,
+  sanitizeOutputBaseName,
+} from './presentation.js';
 import { TranslationService } from './translator.js';
 import { ZoteroService } from './zotero.js';
-import type { PdfHighlightNote, TranslatorSettings } from './types.js';
+import type {
+  HighlightColor,
+  MeetingDeckPlan,
+  PdfHighlightNote,
+  PptThemeId,
+  ReportLanguage,
+  ReportOutputMode,
+  StudioGenerateResult,
+  TranslatorSettings,
+} from './types.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
@@ -72,7 +95,7 @@ function registerBinaryToken(filePath: string): string {
 
 const server = new McpServer({
   name: 'zotero-pdf-translator',
-  version: '1.2.0',
+  version: '1.3.0',
 });
 
 // 1. Register MCP App self-contained HTML UI resource
@@ -257,6 +280,7 @@ registerAppTool(
         recentFiles,
         contextPdfs,
         localPdfs: store.discoverQuickLocalPdfs(),
+        highlightedPaperCount: store.listAllHighlightFiles().length,
         settings: toPublicSettings(settings),
       },
     };
@@ -340,10 +364,18 @@ server.registerTool(
   {
     title: '读取文献划词翻译笔记',
     description:
-      '读取用户在「文献划词翻译」侧栏中保存的 PDF 划词高亮、原文与译文批注，以及对应的 Zotero 文献元数据和已有 Zotero 笔记，便于 AI 整理综述、归纳精读要点或撰写文献评述。',
+      '读取用户在「文献划词翻译」侧栏中保存的 PDF 划词高亮、原文与译文批注，以及对应的 Zotero 文献元数据和已有 Zotero 笔记，便于 AI 整理综述、制作组会汇报 PPT 或撰写结构化精读笔记。传 includeHighlights=true 可一次性获取全部多篇文献的完整划重点内容。',
     inputSchema: {
       path: z.string().optional().describe('可选：指定本地 PDF 路径'),
       zoteroKey: z.string().optional().describe('可选：指定 Zotero 条目 Key 或附件 Key'),
+      includeHighlights: z
+        .boolean()
+        .optional()
+        .describe('可选：查询全部文献时是否一并返回每篇文献的完整划重点与译文明细（默认 false）'),
+      includeZoteroAnnotations: z
+        .boolean()
+        .optional()
+        .describe('可选：是否同时包含 Zotero PDF 原生高亮标注（默认 true）'),
     },
   },
   async (args) => {
@@ -400,9 +432,13 @@ server.registerTool(
       };
     }
 
-    // List all papers that have saved translation highlights
+    // List all papers that have saved translation highlights (and optionally Zotero annotations)
     const allFiles = store.listAllHighlightFiles();
-    if (allFiles.length === 0) {
+    const papers = collectStudioPapers(store, zotero, settings, {
+      includeZoteroAnnotatedPapers: args?.includeZoteroAnnotations ?? false,
+    });
+
+    if (papers.length === 0) {
       return {
         content: [
           {
@@ -410,23 +446,270 @@ server.registerTool(
             text: '目前还没有已保存的划词翻译高亮笔记。请先在右侧「文献翻译」面板打开 PDF，拖选文字并点击「高亮保存」。',
           },
         ],
-        structuredContent: { files: [] },
+        structuredContent: { files: [], papers: [] },
       };
     }
 
-    const summaryLines = allFiles.map(
-      (f, idx) =>
-        `${idx + 1}. ${f.fileName}${f.zoteroItemKey ? ` [Zotero: ${f.zoteroItemKey}]` : ''} — ${f.highlights.length} 条划词译文\n   - 路径: ${f.sourcePath}`,
-    );
+    const summaryLines = papers.map((p, idx) => {
+      const head = `${idx + 1}. **${p.title}** (${p.authorShort || '—'}, ${p.year || 'n.d.'})${p.zoteroItemKey ? ` [Zotero: ${p.zoteroItemKey}]` : ''} — ${p.highlights.length} 条重点 (docId: ${p.docId})`;
+      if (!args?.includeHighlights) {
+        return `${head}\n   - 路径: ${p.sourcePath}`;
+      }
+      const details = p.highlights.map(
+        (h, hIdx) =>
+          `   ${hIdx + 1}) [P.${h.pageNum} · ${h.color} · ${h.source}] 原文: ${h.cleanedText}\n      译文: ${h.translatedText || '—'}${h.comment ? `\n      批注: ${h.comment}` : ''}`,
+      );
+      return `${head}\n   - 期刊/DOI: ${p.publication || '—'} | ${p.doi || '—'}\n${details.join('\n')}`;
+    });
 
     return {
       content: [
         {
           type: 'text' as const,
-          text: `共找到 ${allFiles.length} 篇含划词翻译笔记的文献：\n\n${summaryLines.join('\n\n')}`,
+          text: `共找到 ${papers.length} 篇含重点标注的文献：\n\n${summaryLines.join('\n\n')}`,
         },
       ],
-      structuredContent: { files: allFiles },
+      structuredContent: { files: allFiles, papers },
+    };
+  },
+);
+
+// 5. Model-visible eager tool: generate multi-paper lab meeting PPTX & structured notes
+const customBulletSchema = z.object({
+  tag: z.string().min(1).max(24),
+  color: z.enum(['yellow', 'blue', 'green', 'pink', 'purple']).optional(),
+  headline: z.string().min(1).max(240),
+  detail: z.string().max(260).optional(),
+  pageNum: z.number().int().min(1).optional(),
+  comment: z.string().max(200).optional(),
+});
+
+const customPaperPlanSchema = z.object({
+  paperIndex: z.number().int().min(1).optional(),
+  docId: z.string().optional(),
+  title: z.string().optional(),
+  shortTitle: z.string().optional(),
+  citationLine: z.string().optional(),
+  doi: z.string().optional(),
+  keyMetrics: z.array(z.string()).optional(),
+  coreTakeaway: z.string().optional(),
+  bullets: z.array(customBulletSchema).optional(),
+  speakerNotes: z.string().optional(),
+});
+
+const customComparisonRowSchema = z.object({
+  paperLabel: z.string(),
+  focus: z.string(),
+  methodOrStrategy: z.string(),
+  keyResults: z.string(),
+  limitationsOrInsights: z.string(),
+});
+
+server.registerTool(
+  'translator_generate_meeting_ppt',
+  {
+    title: '生成多文献组会汇报 PPT 与结构化笔记',
+    description:
+      '根据用户在多篇 PDF 文献中划重点（高亮译文、个人批注及可选的 Zotero 原生标注），自动生成可直接用于学术组会汇报的 16:9 可编辑 PowerPoint (.pptx) 与结构化精读笔记 (.md)。AI 可直接传入已选文献 docIds/zoteroKeys/paths 一键生成，也可传入 AI 深度提炼后的 customPlan / customNotesMarkdown 获得更高质量的学术汇报排版。',
+    inputSchema: {
+      docIds: z.array(z.string()).optional().describe('可选：指定纳入的文献 docId 列表（留空则自动包含全部有划重点的文献）'),
+      zoteroKeys: z.array(z.string()).optional().describe('可选：指定纳入的 Zotero 条目 Key 列表'),
+      paths: z.array(z.string()).optional().describe('可选：指定纳入的本地 PDF 绝对路径列表'),
+      reportTitle: z.string().optional().describe('可选：组会汇报主标题'),
+      subtitle: z.string().optional().describe('可选：汇报副标题'),
+      presenter: z.string().optional().describe('可选：汇报人姓名'),
+      dateStr: z.string().optional().describe('可选：汇报日期（默认当天 YYYY-MM-DD）'),
+      theme: z
+        .enum(['academic_navy', 'nature_teal', 'minimal_slate', 'dark_tech'])
+        .optional()
+        .describe('可选：PPT 学术配色主题（academic_navy | nature_teal | minimal_slate | dark_tech）'),
+      language: z
+        .enum(['zh', 'bilingual', 'en'])
+        .optional()
+        .describe('可选：汇报语言风格（zh 中文精炼 | bilingual 中英双语对照 | en 英文汇报）'),
+      outputMode: z
+        .enum(['both', 'ppt', 'notes'])
+        .optional()
+        .describe('可选：产出内容（both 同时生成 PPT+结构化笔记，默认 | ppt 仅 PPT | notes 仅结构化笔记）'),
+      includeZoteroAnnotations: z.boolean().optional().describe('可选：是否合并 Zotero PDF 原生标注（默认 true）'),
+      useLlmSynthesis: z.boolean().optional().describe('可选：是否调用插件内配置的 LLM API 进一步提炼（默认 false）'),
+      outputDir: z.string().optional().describe('可选：输出目录（默认保存到桌面「文献组会汇报」文件夹）'),
+      outputBaseName: z.string().optional().describe('可选：输出文件基础名（不含扩展名）'),
+      customPlan: z
+        .object({
+          executiveSummary: z.array(z.string()).optional(),
+          papers: z.array(customPaperPlanSchema).optional(),
+          comparisonRows: z.array(customComparisonRowSchema).optional(),
+          synthesisInsights: z.array(z.string()).optional(),
+          discussionQuestions: z.array(z.string()).optional(),
+          references: z.array(z.string()).optional(),
+        })
+        .optional()
+        .describe('可选：由对话 AI 深度提炼后的结构化汇报大纲，覆盖自动提炼的标题/要点/横向对比与讨论问题'),
+      customNotesMarkdown: z
+        .string()
+        .optional()
+        .describe('可选：由对话 AI 撰写的自定义结构化 Markdown 笔记正文（提供时直接写入 .md 文件）'),
+    },
+  },
+  async (args) => {
+    const settings = store.getSettings();
+    const includeZotero = args?.includeZoteroAnnotations !== false;
+    const allPapers = collectStudioPapers(store, zotero, settings, {
+      extraPaths: args?.paths,
+      includeZoteroAnnotatedPapers: includeZotero,
+    });
+
+    const selection: Array<{ docId?: string; sourcePath?: string; zoteroItemKey?: string }> = [];
+    for (const id of args?.docIds ?? []) selection.push({ docId: id });
+    for (const key of args?.zoteroKeys ?? []) selection.push({ zoteroItemKey: key });
+    for (const p of args?.paths ?? []) selection.push({ sourcePath: p });
+
+    const selectedPapers = filterSelectedPapers(allPapers, selection.length > 0 ? selection : undefined, {
+      includeZoteroAnnotations: includeZotero,
+    });
+
+    if (selectedPapers.length === 0 && !args?.customPlan?.papers?.length) {
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: '未找到包含划重点高亮的文献。请先在右侧「文献翻译」面板打开 PDF 划选重点并点击「高亮保存」，或在参数中提供自定义 customPlan。',
+          },
+        ],
+        structuredContent: { cancelled: true, paperCount: 0, highlightCount: 0, notesMarkdown: '', usedLlm: false },
+      };
+    }
+
+    const theme: PptThemeId = args?.theme || 'academic_navy';
+    const language: ReportLanguage = args?.language || 'zh';
+    const outputMode: ReportOutputMode = args?.outputMode || 'both';
+    const dateStr = args?.dateStr?.trim() || formatTodayDate();
+    const presenter = args?.presenter?.trim() || store.getLastPresenter() || (language === 'en' ? 'Research Group' : '组会汇报人');
+
+    let plan: MeetingDeckPlan = buildLocalDeckPlan(selectedPapers, {
+      reportTitle: args?.reportTitle,
+      subtitle: args?.subtitle,
+      presenter,
+      dateStr,
+      theme,
+      language,
+    });
+
+    let usedLlm = false;
+    let llmWarning: string | undefined;
+
+    if (args?.customPlan) {
+      const cp = args.customPlan;
+      if (cp.executiveSummary?.length) plan.executiveSummary = cp.executiveSummary;
+      if (cp.comparisonRows?.length) plan.comparisonRows = cp.comparisonRows;
+      if (cp.synthesisInsights?.length) plan.synthesisInsights = cp.synthesisInsights;
+      if (cp.discussionQuestions?.length) plan.discussionQuestions = cp.discussionQuestions;
+      if (cp.references?.length) plan.references = cp.references;
+      if (cp.papers?.length) {
+        if (plan.papers.length === 0) {
+          plan.papers = cp.papers.map((ap, i) => ({
+            paperIndex: ap.paperIndex ?? i + 1,
+            docId: ap.docId,
+            title: ap.title || ap.shortTitle || `Paper ${i + 1}`,
+            shortTitle: ap.shortTitle || ap.title || `Paper ${i + 1}`,
+            citationLine: ap.citationLine || '',
+            doi: ap.doi,
+            keyMetrics: ap.keyMetrics || [],
+            coreTakeaway: ap.coreTakeaway || '',
+            bullets: (ap.bullets || []).map((b) => ({
+              tag: b.tag,
+              color: b.color || 'yellow',
+              headline: b.headline,
+              detail: b.detail,
+              pageNum: b.pageNum,
+              comment: b.comment,
+            })),
+            speakerNotes: ap.speakerNotes || '',
+          }));
+        } else {
+          plan.papers = plan.papers.map((bp, i) => {
+            const ap = cp.papers?.find((x) => (x.docId && x.docId === bp.docId) || x.paperIndex === bp.paperIndex) || cp.papers?.[i];
+            if (!ap) return bp;
+            return {
+              ...bp,
+              shortTitle: ap.shortTitle || bp.shortTitle,
+              coreTakeaway: ap.coreTakeaway || bp.coreTakeaway,
+              keyMetrics: ap.keyMetrics?.length ? ap.keyMetrics : bp.keyMetrics,
+              bullets: ap.bullets?.length
+                ? ap.bullets.map((b) => ({
+                    tag: b.tag,
+                    color: b.color || 'yellow',
+                    headline: b.headline,
+                    detail: b.detail,
+                    pageNum: b.pageNum,
+                    comment: b.comment,
+                  }))
+                : bp.bullets,
+              speakerNotes: ap.speakerNotes || bp.speakerNotes,
+            };
+          });
+        }
+      }
+      usedLlm = true;
+    } else if (args?.useLlmSynthesis) {
+      const enhanced = await enhanceDeckPlanWithLlm(plan, selectedPapers, settings);
+      plan = enhanced.plan;
+      usedLlm = enhanced.usedLlm;
+      llmWarning = enhanced.warning;
+    }
+
+    const outDir = path.resolve(args?.outputDir?.trim() || store.getLastExportDir() || resolveDefaultExportDir());
+    fs.mkdirSync(outDir, { recursive: true });
+    const baseName = sanitizeOutputBaseName(args?.outputBaseName?.trim() || `${plan.reportTitle}_${dateStr}`);
+
+    const notesMarkdown = args?.customNotesMarkdown?.trim() || renderStructuredNotesMarkdown(plan, selectedPapers);
+    let pptPath: string | undefined;
+    let notesPath: string | undefined;
+    let slideCount: number | undefined;
+    let slides: StudioGenerateResult['slides'];
+
+    if (outputMode === 'both' || outputMode === 'ppt') {
+      const targetPpt = path.join(outDir, `${baseName}.pptx`);
+      const rendered = await renderDeckPlanToPptx(plan, targetPpt);
+      pptPath = rendered.savedPath;
+      slideCount = rendered.slideCount;
+      slides = rendered.slides;
+    }
+    if (outputMode === 'both' || outputMode === 'notes') {
+      const targetMd = path.join(outDir, `${baseName}_结构化笔记.md`);
+      fs.writeFileSync(targetMd, notesMarkdown, 'utf8');
+      notesPath = targetMd;
+    }
+
+    if (args?.presenter?.trim()) store.setLastPresenter(args.presenter.trim());
+    store.setLastExportDir(outDir);
+
+    const totalHighlights = selectedPapers.reduce((acc, p) => acc + p.highlights.length, 0);
+    const summaryParts = [
+      `已成功生成组会文献汇报产物（涵盖 ${plan.papers.length} 篇文献 · ${totalHighlights} 条重点，主题：${PPT_THEMES[theme].name}）：`,
+      pptPath ? `- **组会汇报 PPT (.pptx)**（共 ${slideCount} 页，含完整演讲者备注）：${pptPath}` : null,
+      notesPath ? `- **多文献结构化笔记 (.md)**：${notesPath}` : null,
+      llmWarning ? `- 提示：${llmWarning}` : null,
+      pptPath ? '\n提示：如已安装 office-viewer 插件，可调用 office_link 在右侧边栏直接预览生成的 PPTX。' : null,
+    ].filter(Boolean);
+
+    const result: StudioGenerateResult = {
+      cancelled: false,
+      pptPath,
+      notesPath,
+      slideCount,
+      paperCount: plan.papers.length,
+      highlightCount: totalHighlights,
+      notesMarkdown,
+      usedLlm,
+      llmWarning,
+      slides,
+    };
+
+    return {
+      content: [{ type: 'text' as const, text: summaryParts.join('\n') }],
+      structuredContent: result as unknown as Record<string, unknown>,
     };
   },
 );
@@ -1201,6 +1484,235 @@ server.registerTool(
 );
 
 server.registerTool(
+  'reader_studio_list_papers',
+  {
+    description: 'App-only: list all papers with saved highlights or Zotero annotations for the Meeting PPT & Notes Studio.',
+    inputSchema: {
+      extraPaths: z.array(z.string()).optional(),
+      includeZoteroAnnotatedPapers: z.boolean().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ extraPaths, includeZoteroAnnotatedPapers }) => {
+    const settings = store.getSettings();
+    const papers = collectStudioPapers(store, zotero, settings, {
+      extraPaths,
+      includeZoteroAnnotatedPapers: includeZoteroAnnotatedPapers !== false,
+    });
+    const baseUrl = settings.llmBaseUrl.trim();
+    const isLocalLlm = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?/i.test(baseUrl);
+    const hasLlmConfigured = Boolean(baseUrl && settings.llmModel.trim() && (settings.llmApiKey.trim() || isLocalLlm));
+
+    return {
+      content: [{ type: 'text' as const, text: `Found ${papers.length} papers with highlights` }],
+      structuredContent: {
+        papers,
+        defaultExportDir: store.getLastExportDir() || resolveDefaultExportDir(),
+        lastPresenter: store.getLastPresenter(),
+        hasLlmConfigured,
+        llmModel: settings.llmModel,
+      },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_studio_generate',
+  {
+    description: 'App-only: generate a multi-paper group meeting PPTX and/or structured Markdown notes.',
+    inputSchema: {
+      papers: z.array(
+        z.object({
+          docId: z.string().optional(),
+          sourcePath: z.string().optional(),
+          zoteroItemKey: z.string().optional(),
+          highlightIds: z.array(z.string()).optional(),
+          includeZoteroAnnotations: z.boolean().optional(),
+        }),
+      ),
+      extraPaths: z.array(z.string()).optional(),
+      reportTitle: z.string().optional(),
+      subtitle: z.string().optional(),
+      presenter: z.string().optional(),
+      dateStr: z.string().optional(),
+      theme: z.enum(['academic_navy', 'nature_teal', 'minimal_slate', 'dark_tech']).optional(),
+      language: z.enum(['zh', 'bilingual', 'en']).optional(),
+      outputMode: z.enum(['both', 'ppt', 'notes']).optional(),
+      includeZoteroAnnotations: z.boolean().optional(),
+      colors: z.array(z.enum(['yellow', 'blue', 'green', 'pink', 'purple'])).optional(),
+      useLlmSynthesis: z.boolean().optional(),
+      saveStrategy: z.enum(['quick', 'dialog']).optional(),
+      outputDir: z.string().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async (input) => {
+    const settings = store.getSettings();
+    const includeZotero = input.includeZoteroAnnotations !== false;
+    const allPapers = collectStudioPapers(store, zotero, settings, {
+      extraPaths: input.extraPaths,
+      includeZoteroAnnotatedPapers: includeZotero,
+    });
+
+    const selected = filterSelectedPapers(allPapers, input.papers, {
+      includeZoteroAnnotations: includeZotero,
+      colors: input.colors as HighlightColor[] | undefined,
+    });
+
+    if (selected.length === 0) {
+      throw new Error('请至少勾选 1 篇包含重点标注的文献。');
+    }
+
+    const theme: PptThemeId = input.theme || 'academic_navy';
+    const language: ReportLanguage = input.language || 'zh';
+    const outputMode: ReportOutputMode = input.outputMode || 'both';
+    const dateStr = input.dateStr?.trim() || formatTodayDate();
+    const presenter = input.presenter?.trim() || (language === 'en' ? 'Research Group' : '组会汇报人');
+
+    let plan = buildLocalDeckPlan(selected, {
+      reportTitle: input.reportTitle,
+      subtitle: input.subtitle,
+      presenter,
+      dateStr,
+      theme,
+      language,
+    });
+
+    let usedLlm = false;
+    let llmWarning: string | undefined;
+    if (input.useLlmSynthesis) {
+      const enhanced = await enhanceDeckPlanWithLlm(plan, selected, settings);
+      plan = enhanced.plan;
+      usedLlm = enhanced.usedLlm;
+      llmWarning = enhanced.warning;
+    }
+
+    const notesMarkdown = renderStructuredNotesMarkdown(plan, selected);
+    const defaultDir = input.outputDir?.trim() || store.getLastExportDir() || resolveDefaultExportDir();
+    const baseName = sanitizeOutputBaseName(`${plan.reportTitle}_${dateStr}`);
+
+    let pptPath: string | undefined;
+    let notesPath: string | undefined;
+
+    if (input.saveStrategy === 'dialog') {
+      if (outputMode === 'both' || outputMode === 'ppt') {
+        const chosen = await saveNativeFileDialog({
+          defaultDir,
+          defaultName: `${baseName}.pptx`,
+          title: '保存组会汇报 PPT (PowerPoint)',
+          filterLabel: 'PowerPoint 演示文稿',
+          ext: 'pptx',
+        });
+        if (!chosen) {
+          const cancelledRes: StudioGenerateResult = {
+            cancelled: true,
+            paperCount: selected.length,
+            highlightCount: selected.reduce((s, p) => s + p.highlights.length, 0),
+            notesMarkdown,
+            usedLlm,
+            llmWarning,
+          };
+          return {
+            content: [{ type: 'text' as const, text: 'cancelled' }],
+            structuredContent: cancelledRes as unknown as Record<string, unknown>,
+          };
+        }
+        pptPath = chosen.toLowerCase().endsWith('.pptx') ? chosen : `${chosen}.pptx`;
+        if (outputMode === 'both') {
+          const parsed = path.parse(pptPath);
+          notesPath = path.join(parsed.dir, `${parsed.name}_结构化笔记.md`);
+        }
+      } else {
+        const chosen = await saveNativeFileDialog({
+          defaultDir,
+          defaultName: `${baseName}_结构化笔记.md`,
+          title: '保存多文献结构化笔记 (Markdown)',
+          filterLabel: 'Markdown 文件',
+          ext: 'md',
+        });
+        if (!chosen) {
+          const cancelledRes: StudioGenerateResult = {
+            cancelled: true,
+            paperCount: selected.length,
+            highlightCount: selected.reduce((s, p) => s + p.highlights.length, 0),
+            notesMarkdown,
+            usedLlm,
+            llmWarning,
+          };
+          return {
+            content: [{ type: 'text' as const, text: 'cancelled' }],
+            structuredContent: cancelledRes as unknown as Record<string, unknown>,
+          };
+        }
+        notesPath = chosen.toLowerCase().endsWith('.md') ? chosen : `${chosen}.md`;
+      }
+    } else {
+      fs.mkdirSync(defaultDir, { recursive: true });
+      if (outputMode === 'both' || outputMode === 'ppt') {
+        pptPath = path.join(defaultDir, `${baseName}.pptx`);
+      }
+      if (outputMode === 'both' || outputMode === 'notes') {
+        notesPath = path.join(defaultDir, `${baseName}_结构化笔记.md`);
+      }
+    }
+
+    let slideCount: number | undefined;
+    let slides: StudioGenerateResult['slides'];
+    if (pptPath) {
+      const rendered = await renderDeckPlanToPptx(plan, pptPath);
+      pptPath = rendered.savedPath;
+      slideCount = rendered.slideCount;
+      slides = rendered.slides;
+    }
+    if (notesPath) {
+      fs.mkdirSync(path.dirname(notesPath), { recursive: true });
+      fs.writeFileSync(notesPath, notesMarkdown, 'utf8');
+    }
+
+    if (input.presenter?.trim()) store.setLastPresenter(input.presenter.trim());
+    const savedDir = pptPath ? path.dirname(pptPath) : notesPath ? path.dirname(notesPath) : defaultDir;
+    store.setLastExportDir(savedDir);
+
+    const resPayload: StudioGenerateResult = {
+      cancelled: false,
+      pptPath,
+      notesPath,
+      slideCount,
+      paperCount: selected.length,
+      highlightCount: selected.reduce((s, p) => s + p.highlights.length, 0),
+      notesMarkdown,
+      usedLlm,
+      llmWarning,
+      slides,
+    };
+
+    return {
+      content: [{ type: 'text' as const, text: pptPath || notesPath || 'ok' }],
+      structuredContent: resPayload as unknown as Record<string, unknown>,
+    };
+  },
+);
+
+server.registerTool(
+  'reader_open_local_path',
+  {
+    description: 'App-only: open a generated PPTX/Markdown file or reveal it in OS file explorer.',
+    inputSchema: {
+      path: z.string().min(1),
+      revealInFolder: z.boolean().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ path: targetPath, revealInFolder }) => {
+    await openLocalPathInOs(targetPath, Boolean(revealInFolder));
+    return {
+      content: [{ type: 'text' as const, text: 'opened' }],
+      structuredContent: { ok: true },
+    };
+  },
+);
+
+server.registerTool(
   'reader_get_context_docs',
   {
     description: 'App-only: refresh recent PDFs, conversation PDFs, and Zotero status.',
@@ -1217,6 +1729,7 @@ server.registerTool(
         recentFiles: store.listRecentPdfs(),
         contextPdfs: store.discoverContextPdfs(),
         localPdfs: store.discoverQuickLocalPdfs(),
+        highlightedPaperCount: store.listAllHighlightFiles().length,
         zoteroStatus,
       },
     };

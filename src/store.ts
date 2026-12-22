@@ -20,6 +20,8 @@ interface AppStateFile {
   activePath?: string;
   activeOpenedAt?: number;
   lastPickerDir?: string;
+  lastExportDir?: string;
+  lastPresenter?: string;
   recentFiles: RecentPdfEntry[];
 }
 
@@ -209,6 +211,8 @@ export class ReaderStore {
           activePath: parsed.activePath,
           activeOpenedAt: parsed.activeOpenedAt,
           lastPickerDir: parsed.lastPickerDir,
+          lastExportDir: parsed.lastExportDir,
+          lastPresenter: parsed.lastPresenter,
           recentFiles: Array.isArray(parsed.recentFiles) ? parsed.recentFiles : [],
         };
       }
@@ -232,6 +236,31 @@ export class ReaderStore {
     if (!dir || !fs.existsSync(dir)) return;
     const st = this.readState();
     st.lastPickerDir = path.resolve(dir);
+    this.writeState(st);
+  }
+
+  getLastExportDir(): string | undefined {
+    const st = this.readState();
+    if (st.lastExportDir && fs.existsSync(st.lastExportDir)) return st.lastExportDir;
+    return undefined;
+  }
+
+  setLastExportDir(dir: string): void {
+    if (!dir) return;
+    const resolved = path.resolve(dir);
+    if (!fs.existsSync(resolved)) return;
+    const st = this.readState();
+    st.lastExportDir = resolved;
+    this.writeState(st);
+  }
+
+  getLastPresenter(): string {
+    return this.readState().lastPresenter?.trim() || '';
+  }
+
+  setLastPresenter(presenter: string): void {
+    const st = this.readState();
+    st.lastPresenter = presenter.trim();
     this.writeState(st);
   }
 
@@ -729,13 +758,32 @@ if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
   });
 }
 
-export async function saveNativeMarkdownDialog(
-  defaultDir: string,
-  defaultName: string,
-): Promise<string | null> {
+export function resolveDefaultExportDir(): string {
+  const dirs = resolveQuickScanDirs();
+  const desktop = dirs.find((d) => d.label === '桌面')?.dir;
+  const base = desktop || path.join(os.homedir(), 'Desktop');
+  if (fs.existsSync(base)) {
+    return path.join(base, '文献组会汇报');
+  }
+  return path.join(os.homedir(), '文献组会汇报');
+}
+
+export async function saveNativeFileDialog(options: {
+  defaultDir: string;
+  defaultName: string;
+  title: string;
+  filterLabel: string;
+  ext: string;
+}): Promise<string | null> {
+  const { defaultDir, defaultName, title, filterLabel, ext } = options;
+  const cleanExt = ext.replace(/^\./, '').toLowerCase();
+
   if (process.platform === 'win32') {
     const dirB64 = Buffer.from(defaultDir, 'utf8').toString('base64');
     const nameB64 = Buffer.from(defaultName, 'utf8').toString('base64');
+    const titleB64 = Buffer.from(title, 'utf8').toString('base64');
+    const filterStr = `${filterLabel} (*.${cleanExt})|*.${cleanExt}|所有文件 (*.*)|*.*`;
+    const filterB64 = Buffer.from(filterStr, 'utf8').toString('base64');
     const psScript = `
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -744,6 +792,8 @@ Add-Type -AssemblyName System.Windows.Forms
 
 $initDir = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${dirB64}'))
 $initName = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${nameB64}'))
+$dlgTitle = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${titleB64}'))
+$dlgFilter = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${filterB64}'))
 
 $owner = New-Object System.Windows.Forms.Form
 $owner.TopMost = $true
@@ -754,10 +804,17 @@ $owner.Width = 1
 $owner.Height = 1
 
 $dlg = New-Object System.Windows.Forms.SaveFileDialog
-$dlg.Title = '导出双语文献翻译笔记 (Markdown)'
-$dlg.Filter = 'Markdown 文件 (*.md)|*.md|所有文件 (*.*)|*.*'
-$dlg.DefaultExt = 'md'
-if (Test-Path -LiteralPath $initDir) { $dlg.InitialDirectory = $initDir }
+$dlg.Title = $dlgTitle
+$dlg.Filter = $dlgFilter
+$dlg.DefaultExt = '${cleanExt}'
+$dlg.AddExtension = $true
+$dlg.RestoreDirectory = $true
+if ($initDir -and (Test-Path -LiteralPath $initDir)) {
+  $dlg.InitialDirectory = $initDir
+} else {
+  $desk = [Environment]::GetFolderPath('Desktop')
+  if ($desk -and (Test-Path -LiteralPath $desk)) { $dlg.InitialDirectory = $desk }
+}
 $dlg.FileName = $initName
 
 $owner.Show()
@@ -779,8 +836,9 @@ if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
   }
 
   if (process.platform === 'darwin') {
+    const safeTitle = title.replace(/"/g, '\\"');
     const safeName = defaultName.replace(/"/g, '\\"');
-    const appleScript = `POSIX path of (choose file name with prompt "导出双语文献翻译笔记" default name "${safeName}")`;
+    const appleScript = `POSIX path of (choose file name with prompt "${safeTitle}" default name "${safeName}")`;
     return new Promise((resolve) => {
       execFile('osascript', ['-e', appleScript], { encoding: 'utf8', timeout: 120_000 }, (err, stdout) => {
         if (err || !stdout?.trim()) return resolve(null);
@@ -790,4 +848,65 @@ if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
   }
 
   return path.join(defaultDir, defaultName);
+}
+
+export async function saveNativeMarkdownDialog(
+  defaultDir: string,
+  defaultName: string,
+): Promise<string | null> {
+  return saveNativeFileDialog({
+    defaultDir,
+    defaultName,
+    title: '导出双语文献翻译笔记 (Markdown)',
+    filterLabel: 'Markdown 文件',
+    ext: 'md',
+  });
+}
+
+export async function openLocalPathInOs(targetPath: string, revealInFolder = false): Promise<void> {
+  const absPath = path.resolve(targetPath);
+  if (!fs.existsSync(absPath)) {
+    throw new Error(`目标文件或目录不存在：${absPath}`);
+  }
+  const st = fs.statSync(absPath);
+  if (st.isFile()) {
+    const ext = path.extname(absPath).toLowerCase();
+    if (!['.pptx', '.md', '.pdf', '.txt'].includes(ext)) {
+      throw new Error(`出于安全限制，仅允许打开 .pptx / .md / .pdf / .txt 文件（当前：${ext}）`);
+    }
+  }
+
+  if (process.platform === 'win32') {
+    if (revealInFolder && st.isFile()) {
+      const pB64 = Buffer.from(absPath, 'utf8').toString('base64');
+      const psScript = `
+$ProgressPreference = 'SilentlyContinue'
+$p = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${pB64}'))
+Start-Process -FilePath 'explorer.exe' -ArgumentList @("/select,\`"$p\`"")
+`;
+      await runPowerShellEncoded(psScript, 15_000);
+      return;
+    }
+    const pB64 = Buffer.from(absPath, 'utf8').toString('base64');
+    const psScript = `
+$ProgressPreference = 'SilentlyContinue'
+$p = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${pB64}'))
+Start-Process -FilePath $p
+`;
+    await runPowerShellEncoded(psScript, 15_000);
+    return;
+  }
+
+  if (process.platform === 'darwin') {
+    const args = revealInFolder && st.isFile() ? ['-R', absPath] : [absPath];
+    await new Promise<void>((resolve, reject) => {
+      execFile('open', args, (err) => (err ? reject(err) : resolve()));
+    });
+    return;
+  }
+
+  const target = revealInFolder && st.isFile() ? path.dirname(absPath) : absPath;
+  await new Promise<void>((resolve, reject) => {
+    execFile('xdg-open', [target], (err) => (err ? reject(err) : resolve()));
+  });
 }

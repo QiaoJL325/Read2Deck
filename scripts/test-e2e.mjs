@@ -220,7 +220,7 @@ const transport = new StdioClientTransport({
   args: [serverEntry, `--data-dir=${tmpDataDir}`],
   stderr: 'pipe',
 });
-const client = new Client({ name: 'zpt-e2e-test', version: '1.2.0' });
+const client = new Client({ name: 'zpt-e2e-test', version: '1.3.0' });
 
 try {
   const mock = createMockZoteroLibrary(tmpZoteroDir);
@@ -250,6 +250,10 @@ try {
   assert.ok(html.includes('id="find-bar"'), 'Floating quick find bar must be present');
   assert.ok(html.includes('id="hl-filter-input"'), 'Highlights filter input must be present');
   assert.ok(html.includes('id="sel-btn-copy"'), 'Selection clean-copy button must be present');
+  assert.ok(html.includes('id="btn-studio"'), 'Meeting PPT Studio topbar button must be present');
+  assert.ok(html.includes('id="studio-backdrop"'), 'Meeting PPT Studio modal must be present');
+  assert.ok(html.includes('id="studio-theme-grid"'), 'Meeting PPT theme selector must be present');
+  assert.ok(html.includes('id="studio-btn-generate"'), 'Meeting PPT generate button must be present');
   console.log(`   OK: app.html is ${(Buffer.byteLength(html, 'utf8') / (1024 * 1024)).toFixed(2)} MiB`);
 
   console.log('3. Checking registered tools & entrypoints...');
@@ -261,6 +265,10 @@ try {
   assert.ok(Array.isArray(entrypoints) && entrypoints.length === 2, 'aux_pane and global entrypoints required');
   assert.ok(tools.tools.some((t) => t.name === 'zotero_pdf_search'));
   assert.ok(tools.tools.some((t) => t.name === 'translator_get_notes'));
+  assert.ok(tools.tools.some((t) => t.name === 'translator_generate_meeting_ppt'));
+  assert.ok(tools.tools.some((t) => t.name === 'reader_studio_list_papers'));
+  assert.ok(tools.tools.some((t) => t.name === 'reader_studio_generate'));
+  assert.ok(tools.tools.some((t) => t.name === 'reader_open_local_path'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_close_pdf'));
   console.log(`   OK: ${tools.tools.length} tools registered`);
 
@@ -451,8 +459,206 @@ try {
   assert.ok(!rmRecentRes.structuredContent.recentFiles.some((r) => r.path === up1.structuredContent.path));
   console.log('   OK: Content-hashed upload dedup, Chinese filename preservation, quoted/URI open, readingTheme & remove_recent verified');
 
+  console.log('9. Testing v1.3.0 Multi-Paper Group Meeting PPTX & Structured Notes Studio (both UI tool & AI customPlan tool)...');
+  const tmpExportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zpt-e2e-export-'));
+  const secondPdfPath = path.join(tmpUploadCopyDir, 'Li_2026_Perovskite_Tandem_Stability.pdf');
+  createMinimalValidPdf(secondPdfPath);
+  const secondOpened = await client.callTool({
+    name: 'reader_open_pdf',
+    arguments: { path: secondPdfPath },
+  });
+  const doc2 = secondOpened.structuredContent;
+
+  // Save multi-color highlights across 2 distinct papers
+  const nowTs = Date.now();
+  await client.callTool({
+    name: 'reader_save_highlight',
+    arguments: {
+      docId: doc.docId,
+      sourcePath: doc.sourcePath,
+      zoteroItemKey: mock.itemKey,
+      zoteroAttachmentKey: mock.attachmentKey,
+      highlight: {
+        id: 'hl_studio_p1_1',
+        pageNum: 1,
+        originalText: 'Non-halogenated solvent processing enables a record PCE of 20.8% and 17.0% on 17.6 cm2 mini-modules.',
+        cleanedText: 'Non-halogenated solvent processing enables a record PCE of 20.8% and 17.0% on 17.6 cm2 mini-modules.',
+        translatedText: '非卤素溶剂加工实现了 20.8% 的创纪录光电转换效率，17.6 cm2 微型组件达到 17.0%。',
+        engine: 'google',
+        targetLang: 'zh-CN',
+        color: 'yellow',
+        comment: '核心效率突破，可作为组会对比基线',
+        rects: [{ x: 0.1, y: 0.15, w: 0.6, h: 0.03 }],
+        createdAt: nowTs,
+        updatedAt: nowTs,
+      },
+    },
+  });
+  await client.callTool({
+    name: 'reader_save_highlight',
+    arguments: {
+      docId: doc.docId,
+      sourcePath: doc.sourcePath,
+      zoteroItemKey: mock.itemKey,
+      highlight: {
+        id: 'hl_studio_p1_2',
+        pageNum: 3,
+        originalText: 'Sequential blade coating suppresses fibril over-aggregation and reduces non-radiative recombination loss.',
+        cleanedText: 'Sequential blade coating suppresses fibril over-aggregation and reduces non-radiative recombination loss.',
+        translatedText: '顺序刮涂工艺抑制了纤维过度聚集，并降低了非辐射复合损失。',
+        engine: 'google',
+        targetLang: 'zh-CN',
+        color: 'blue',
+        comment: '工艺细节值得借鉴',
+        rects: [{ x: 0.1, y: 0.35, w: 0.6, h: 0.03 }],
+        createdAt: nowTs + 10,
+        updatedAt: nowTs + 10,
+      },
+    },
+  });
+  await client.callTool({
+    name: 'reader_save_highlight',
+    arguments: {
+      docId: doc2.docId,
+      sourcePath: doc2.sourcePath,
+      highlight: {
+        id: 'hl_studio_p2_1',
+        pageNum: 2,
+        originalText: 'Self-assembled monolayer passivation improves T80 operational stability beyond 1200 hours at 65 C.',
+        cleanedText: 'Self-assembled monolayer passivation improves T80 operational stability beyond 1200 hours at 65 C.',
+        translatedText: '自组装单分子层钝化将 65 °C 下的 T80 运行稳定性提升至 1200 小时以上。',
+        engine: 'google',
+        targetLang: 'zh-CN',
+        color: 'green',
+        comment: '稳定性测试条件严苛',
+        rects: [{ x: 0.1, y: 0.2, w: 0.6, h: 0.03 }],
+        createdAt: nowTs + 20,
+        updatedAt: nowTs + 20,
+      },
+    },
+  });
+  await client.callTool({
+    name: 'reader_save_highlight',
+    arguments: {
+      docId: doc2.docId,
+      sourcePath: doc2.sourcePath,
+      highlight: {
+        id: 'hl_studio_p2_2',
+        pageNum: 5,
+        originalText: 'Moisture-induced halide segregation under reverse bias remains an open challenge for large-area scaling.',
+        cleanedText: 'Moisture-induced halide segregation under reverse bias remains an open challenge for large-area scaling.',
+        translatedText: '反向偏压下湿气诱导的卤素相分离仍是大面积放大的待解难题。',
+        engine: 'google',
+        targetLang: 'zh-CN',
+        color: 'pink',
+        comment: '组会重点讨论：如何在封装层阻隔湿气？',
+        rects: [{ x: 0.1, y: 0.5, w: 0.6, h: 0.03 }],
+        createdAt: nowTs + 30,
+        updatedAt: nowTs + 30,
+      },
+    },
+  });
+
+  // 9a. Multi-paper translator_get_notes with includeHighlights
+  const allNotes = await client.callTool({
+    name: 'translator_get_notes',
+    arguments: { includeHighlights: true, includeZoteroAnnotations: true },
+  });
+  assert.ok(allNotes.structuredContent.papers.length >= 2, 'Should discover >= 2 papers with highlights');
+  assert.ok(allNotes.content[0].text.includes('核心效率突破'), 'Should include detailed highlight comments');
+
+  // 9b. App Studio list & quick generate (bilingual + nature_teal)
+  const studioList = await client.callTool({
+    name: 'reader_studio_list_papers',
+    arguments: { includeZoteroAnnotatedPapers: true },
+  });
+  assert.ok(studioList.structuredContent.papers.length >= 2, 'Studio must list both highlighted papers');
+
+  const genRes = await client.callTool({
+    name: 'reader_studio_generate',
+    arguments: {
+      papers: [
+        { docId: doc.docId, sourcePath: doc.sourcePath, zoteroItemKey: mock.itemKey },
+        { docId: doc2.docId, sourcePath: doc2.sourcePath },
+      ],
+      reportTitle: '光伏高效稳定器件前沿组会汇报',
+      presenter: '测试课题组',
+      theme: 'nature_teal',
+      language: 'bilingual',
+      outputMode: 'both',
+      saveStrategy: 'quick',
+      outputDir: tmpExportDir,
+    },
+  });
+  const g = genRes.structuredContent;
+  assert.equal(g.cancelled, false);
+  assert.equal(g.paperCount, 2);
+  assert.ok(g.highlightCount >= 4);
+  assert.ok(g.pptPath && fs.existsSync(g.pptPath), 'PPTX file must be created');
+  assert.ok(g.notesPath && fs.existsSync(g.notesPath), 'Structured notes MD must be created');
+  assert.ok(g.slideCount >= 6, `Expected >= 6 slides (cover + overview + 2 papers + comparison + synthesis + refs), got ${g.slideCount}`);
+
+  // Validate real OOXML PPTX ZIP structure & content
+  const pptBuf = fs.readFileSync(g.pptPath);
+  assert.equal(pptBuf[0], 0x50, 'PPTX must start with ZIP signature P');
+  assert.equal(pptBuf[1], 0x4b, 'PPTX must start with ZIP signature K');
+  assert.ok(pptBuf.length > 25_000, `PPTX file too small: ${pptBuf.length}`);
+  const { default: JSZip } = await import('jszip');
+  const zip = await JSZip.loadAsync(pptBuf);
+  assert.ok(zip.file('[Content_Types].xml'), 'PPTX must contain [Content_Types].xml');
+  assert.ok(zip.file('ppt/slides/slide1.xml'), 'PPTX must contain slide1.xml');
+  assert.ok(zip.file('ppt/notesSlides/notesSlide1.xml'), 'PPTX must contain speaker notes XML');
+  const slideFiles = Object.keys(zip.files).filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k));
+  assert.equal(slideFiles.length, g.slideCount, 'Actual slide XML count must match reported slideCount');
+  let allSlideXml = '';
+  for (const sf of slideFiles) {
+    allSlideXml += await zip.file(sf).async('string');
+  }
+  assert.ok(allSlideXml.includes('光伏高效稳定器件前沿组会汇报'), 'Cover title must exist in slide XML');
+  assert.ok(allSlideXml.includes('20.8%'), 'Extracted quantitative metric must appear on paper slide');
+  assert.ok(allSlideXml.includes('多篇文献横向对比矩阵'), 'Comparison matrix slide must be generated for >= 2 papers');
+
+  // Validate structured Markdown notes content
+  const mdText = fs.readFileSync(g.notesPath, 'utf8');
+  assert.ok(mdText.startsWith('---'), 'Structured notes must include YAML frontmatter');
+  assert.ok(mdText.includes('## 二、入选文献总览表'));
+  assert.ok(mdText.includes('## 三、多篇文献横向对比矩阵'));
+  assert.ok(mdText.includes('## 四、分篇精读结构化笔记'));
+  assert.ok(mdText.includes('组会重点讨论：如何在封装层阻隔湿气？'));
+  assert.ok(mdText.includes('## 六、参考文献'));
+
+  // 9c. Model-visible translator_generate_meeting_ppt with AI-curated customPlan
+  const aiGen = await client.callTool({
+    name: 'translator_generate_meeting_ppt',
+    arguments: {
+      docIds: [doc.docId, doc2.docId],
+      reportTitle: 'AI 精炼组会文献综述',
+      theme: 'dark_tech',
+      language: 'zh',
+      outputMode: 'both',
+      outputDir: tmpExportDir,
+      outputBaseName: 'ai_custom_deck',
+      customPlan: {
+        executiveSummary: ['AI 定制总结：非卤溶剂与界面钝化协同提升效率与寿命。'],
+        synthesisInsights: ['效率与长期稳定性可同步优化。'],
+        discussionQuestions: ['能否将 SAM 钝化迁移至非卤体系？'],
+      },
+    },
+  });
+  const ag = aiGen.structuredContent;
+  assert.equal(ag.cancelled, false);
+  assert.equal(ag.usedLlm, true);
+  assert.ok(ag.pptPath && fs.existsSync(ag.pptPath));
+  assert.ok(ag.notesPath && fs.existsSync(ag.notesPath));
+  const aiZip = await JSZip.loadAsync(fs.readFileSync(ag.pptPath));
+  const aiSlide2 = await aiZip.file('ppt/slides/slide2.xml').async('string');
+  assert.ok(aiSlide2.includes('AI 定制总结'), 'AI customPlan executiveSummary must render into slide XML');
+
+  fs.rmSync(tmpExportDir, { recursive: true, force: true });
+  console.log(`   OK: Generated valid ${g.slideCount}-slide PPTX (${(pptBuf.length / 1024).toFixed(1)} KB), structured MD notes & AI customPlan PPTX`);
+
   if (runLiveTranslate) {
-    console.log('9. [Optional --live-translate] Testing improved PDF hyphenation cleaning + live translation + cache...');
+    console.log('10. [Optional --live-translate] Testing improved PDF hyphenation cleaning + live translation + cache...');
     const samplePdfText =
       'Organic solar cell de-\nvices pro-\ncessed from non-\nhalogenated solvents with p-\ntype inter-\nface and mini-\nmodule design achieve 20.8%\npower conversion efficiency.';
     const tr1 = await client.callTool({

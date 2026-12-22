@@ -97,6 +97,11 @@
           <span class="dot"></span>
           <span id="auto-mode-label">选单</span>
         </button>
+        <button id="btn-studio" class="btn btn-studio" title="根据多篇文献划重点一键制作组会汇报 PPT 与结构化笔记 (快捷键 P)">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="10.2" rx="1.8"/><path d="M10 13.7V17M6.5 17h7M5.8 7.6h3.2M5.8 10.4h5.4M13 7.3l1.7 1.7-1.7 1.7"/></svg>
+          <span class="btn-label">组会PPT</span>
+          <span id="studio-count-pill" class="count-pill hidden">0</span>
+        </button>
         <button id="btn-inspector" class="btn btn-ghost" title="打开/收起译文笔记、Zotero 详情与目录抽屉">
           <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3.5" width="14" height="13" rx="2.2"/><path d="M12.2 3.5v13"/></svg>
           <span class="btn-label">笔记</span>
@@ -230,6 +235,10 @@
                 <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13.5V4.5m0 0-3.2 3.2M10 4.5l3.2 3.2M4 14.5v1a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-1"/></svg>
                 导入文件
               </button>
+              <button id="btn-welcome-studio" class="btn btn-studio btn-lg" title="汇总多篇 PDF 划重点，一键制作组会汇报 PPT 与结构化精读笔记">
+                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="10.2" rx="1.8"/><path d="M10 13.7V17M6.5 17h7M5.8 7.6h3.2M5.8 10.4h5.4M13 7.3l1.7 1.7-1.7 1.7"/></svg>
+                组会 PPT / 笔记
+              </button>
             </div>
 
             <!-- Interactive Quick Dropzone + Path Paste Bar -->
@@ -323,6 +332,7 @@
             <button id="btn-sync-all-zotero" class="mini-btn mini-btn-accent" title="将未同步的划词译文写入 Zotero 笔记">↑ 同步 Zotero</button>
             <button id="btn-copy-rich-notes" class="mini-btn" title="复制 Zotero 兼容富文本/Markdown 笔记">复制笔记</button>
             <button id="btn-export-md" class="mini-btn" title="导出双语 Markdown 文件">导出 MD</button>
+            <button id="btn-insp-studio" class="mini-btn mini-btn-studio" title="合并多篇文献划重点制作组会 PPT 与结构化笔记">📊 组会 PPT</button>
             <button id="btn-ai-summarize-notes" class="mini-btn mini-btn-ai" title="将全部划词笔记发给对话 AI 整理精读总结">✨ AI 整理</button>
           </div>
           <div class="hl-filter-row">
@@ -502,12 +512,12 @@
       </div>
 
       <div class="pop-footer">
-        <div class="pop-colors" title="选择高亮颜色">
-          <button class="color-dot active" data-color="yellow" style="background:#facc15" aria-label="黄色"></button>
-          <button class="color-dot" data-color="blue" style="background:#38bdf8" aria-label="蓝色"></button>
-          <button class="color-dot" data-color="green" style="background:#4ade80" aria-label="绿色"></button>
-          <button class="color-dot" data-color="pink" style="background:#fb7185" aria-label="粉色"></button>
-          <button class="color-dot" data-color="purple" style="background:#a78bfa" aria-label="紫色"></button>
+        <div class="pop-colors" title="选择高亮颜色（可按色自动归类到组会 PPT 与结构化笔记）">
+          <button class="color-dot active" data-color="yellow" style="background:#facc15" title="黄色：核心结论 / 创新点" aria-label="黄色 核心结论"></button>
+          <button class="color-dot" data-color="blue" style="background:#38bdf8" title="蓝色：方法 / 实验设计 / 机理" aria-label="蓝色 方法机制"></button>
+          <button class="color-dot" data-color="green" style="background:#4ade80" title="绿色：关键数据 / 性能指标" aria-label="绿色 关键数据"></button>
+          <button class="color-dot" data-color="pink" style="background:#fb7185" title="粉色：局限 / 问题 / 批判思考" aria-label="粉色 局限思考"></button>
+          <button class="color-dot" data-color="purple" style="background:#a78bfa" title="紫色：研究背景 / 启发 / 待查" aria-label="紫色 背景启发"></button>
         </div>
         <div class="pop-actions">
           <button id="pop-btn-note" class="pop-act-btn" title="添加个人批注">批注</button>
@@ -664,6 +674,204 @@
           <div class="modal-foot-right">
             <button id="btn-settings-cancel" type="button" class="btn btn-ghost">取消</button>
             <button id="btn-settings-save" type="button" class="btn btn-primary">保存设置</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Multi-Paper Group Meeting PPT & Structured Notes Studio Modal -->
+    <div id="studio-backdrop" class="modal-backdrop hidden">
+      <div class="modal-card studio-modal-card" role="dialog" aria-label="组会 PPT 与结构化笔记工坊">
+        <div class="modal-head">
+          <div class="studio-head-title">
+            <span class="studio-head-badge">PPT</span>
+            <h2>多文献组会 PPT 与结构化笔记工坊</h2>
+            <span id="studio-selection-pill" class="studio-sel-pill">已选 0 篇 · 0 条</span>
+          </div>
+          <div class="drawer-header-actions">
+            <button id="btn-studio-refresh" class="icon-btn" title="重新扫描所有文献高亮与 Zotero 标注">↻</button>
+            <button id="btn-studio-close" class="icon-btn" title="关闭 (Esc)">✕</button>
+          </div>
+        </div>
+
+        <div class="studio-tabs-bar">
+          <button type="button" class="studio-tab active" data-studio-tab="papers">① 选择文献与重点</button>
+          <button type="button" class="studio-tab" data-studio-tab="config">② 样式与汇报配置</button>
+          <button type="button" class="studio-tab" data-studio-tab="result">③ 预览与导出结果</button>
+        </div>
+
+        <div class="modal-body studio-modal-body">
+          <!-- Tab 1: Multi-Paper & Highlight Selector -->
+          <div id="studio-pane-papers" class="studio-pane active">
+            <div class="studio-toolbar">
+              <div class="studio-toolbar-left">
+                <button id="studio-sel-all" type="button" class="mini-btn">全选</button>
+                <button id="studio-sel-open" type="button" class="mini-btn" title="仅勾选当前在标签栏中打开的文献">仅当前标签</button>
+                <button id="studio-sel-none" type="button" class="mini-btn">清空</button>
+              </div>
+              <label class="studio-check-inline" title="将 Zotero 本地库中已有 PDF 原生高亮标注一并纳入筛选">
+                <input id="studio-include-zotero" type="checkbox" checked />
+                <span>合并 Zotero 原生标注</span>
+              </label>
+            </div>
+
+            <div class="studio-color-legend">
+              <span class="studio-legend-label">按重点颜色筛选：</span>
+              <div id="studio-color-filters" class="studio-color-chips">
+                <button type="button" class="studio-color-chip active" data-studio-color="yellow"><i style="background:#facc15"></i>核心结论</button>
+                <button type="button" class="studio-color-chip active" data-studio-color="blue"><i style="background:#38bdf8"></i>方法机制</button>
+                <button type="button" class="studio-color-chip active" data-studio-color="green"><i style="background:#4ade80"></i>关键数据</button>
+                <button type="button" class="studio-color-chip active" data-studio-color="pink"><i style="background:#fb7185"></i>局限思考</button>
+                <button type="button" class="studio-color-chip active" data-studio-color="purple"><i style="background:#a78bfa"></i>背景启发</button>
+              </div>
+            </div>
+
+            <div id="studio-papers-list" class="studio-papers-list"></div>
+          </div>
+
+          <!-- Tab 2: Theme, Language & Synthesis Settings -->
+          <div id="studio-pane-config" class="studio-pane hidden">
+            <div class="set-section">
+              <h3>汇报基础信息</h3>
+              <label class="set-field">
+                <span>组会汇报主标题</span>
+                <input id="studio-title" type="text" placeholder="例如：有机太阳能电池高效非卤溶剂进展组会汇报" />
+              </label>
+              <label class="set-field">
+                <span>副标题（可选，留空自动生成文献篇数与年份范围）</span>
+                <input id="studio-subtitle" type="text" placeholder="留空自动生成" />
+              </label>
+              <div class="set-grid">
+                <label class="set-field">
+                  <span>汇报人</span>
+                  <input id="studio-presenter" type="text" placeholder="例如：张明 / 课题组" />
+                </label>
+                <label class="set-field">
+                  <span>汇报日期</span>
+                  <input id="studio-date" type="date" />
+                </label>
+              </div>
+            </div>
+
+            <div class="set-section">
+              <h3>产出模式与学术语言</h3>
+              <div class="set-grid">
+                <label class="set-field">
+                  <span>导出内容</span>
+                  <select id="studio-output-mode">
+                    <option value="both">组会 PPT (.pptx) + 结构化笔记 (.md)（推荐）</option>
+                    <option value="ppt">仅生成组会汇报 PPT (.pptx)</option>
+                    <option value="notes">仅生成多文献结构化笔记 (.md)</option>
+                  </select>
+                </label>
+                <label class="set-field">
+                  <span>PPT 语言风格</span>
+                  <select id="studio-language">
+                    <option value="zh">中文组会汇报（保留专业英文缩写）</option>
+                    <option value="bilingual">中英双语对照（中文提炼 + 英文原句）</option>
+                    <option value="en">English Seminar（全英文学术汇报）</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <div class="set-section">
+              <h3>PPT 学术配色主题（16:9 宽屏可编辑，自动附带双语演讲备注）</h3>
+              <div id="studio-theme-grid" class="studio-theme-grid">
+                <button type="button" class="studio-theme-card active" data-theme-id="academic_navy">
+                  <div class="theme-mini-slide" style="background:#F8FAFC;border-color:#DCE4F0">
+                    <div class="tms-head" style="background:#1B365D"></div>
+                    <div class="tms-bar" style="background:#2563EB"></div>
+                    <div class="tms-cards"><span style="background:#FFFFFF;border-left:3px solid #D97706"></span><span style="background:#FFFFFF;border-left:3px solid #2563EB"></span></div>
+                  </div>
+                  <div class="theme-card-name">学术深蓝</div>
+                  <div class="theme-card-sub">经典答辩 / 组会</div>
+                </button>
+                <button type="button" class="studio-theme-card" data-theme-id="nature_teal">
+                  <div class="theme-mini-slide" style="background:#F6FAFA;border-color:#D5E8E8">
+                    <div class="tms-head" style="background:#0F4C5C"></div>
+                    <div class="tms-bar" style="background:#0D9488"></div>
+                    <div class="tms-cards"><span style="background:#FFFFFF;border-left:3px solid #E07A5F"></span><span style="background:#FFFFFF;border-left:3px solid #0D9488"></span></div>
+                  </div>
+                  <div class="theme-card-name">Nature 青绿</div>
+                  <div class="theme-card-sub">顶刊清新科研风</div>
+                </button>
+                <button type="button" class="studio-theme-card" data-theme-id="minimal_slate">
+                  <div class="theme-mini-slide" style="background:#F9FAFB;border-color:#E2E8F0">
+                    <div class="tms-head" style="background:#1E293B"></div>
+                    <div class="tms-bar" style="background:#4F46E5"></div>
+                    <div class="tms-cards"><span style="background:#FFFFFF;border-left:3px solid #4F46E5"></span><span style="background:#FFFFFF;border-left:3px solid #0EA5E9"></span></div>
+                  </div>
+                  <div class="theme-card-name">极简灰白</div>
+                  <div class="theme-card-sub">克制留白高对比</div>
+                </button>
+                <button type="button" class="studio-theme-card" data-theme-id="dark_tech">
+                  <div class="theme-mini-slide" style="background:#0F172A;border-color:#334155">
+                    <div class="tms-head" style="background:#090E1A"></div>
+                    <div class="tms-bar" style="background:#38BDF8"></div>
+                    <div class="tms-cards"><span style="background:#1E293B;border-left:3px solid #A78BFA"></span><span style="background:#1E293B;border-left:3px solid #38BDF8"></span></div>
+                  </div>
+                  <div class="theme-card-name">深邃暗黑</div>
+                  <div class="theme-card-sub">暗场投影报告厅</div>
+                </button>
+              </div>
+            </div>
+
+            <div class="set-section">
+              <h3>智能提炼与保存位置</h3>
+              <label class="check-row">
+                <input id="studio-use-llm" type="checkbox" />
+                <span>✨ 启用已配置的大模型 API 深度精炼要点与跨文献对比</span>
+              </label>
+              <div class="studio-llm-hint-row">
+                <span id="studio-llm-status" class="muted">正在检查大模型配置…</span>
+                <button id="studio-open-settings-link" type="button" class="link-btn">去配置 API</button>
+              </div>
+              <label class="set-field">
+                <span>文件保存方式</span>
+                <select id="studio-save-strategy">
+                  <option value="quick">一键快捷保存到默认汇报文件夹（推荐，秒出文件）</option>
+                  <option value="dialog">生成时弹出系统「另存为」窗口手动选择路径</option>
+                </select>
+              </label>
+              <div id="studio-export-dir-hint" class="info-box">默认输出目录：加载中…</div>
+            </div>
+          </div>
+
+          <!-- Tab 3: Output Result, Slide Outline & Structured Notes Preview -->
+          <div id="studio-pane-result" class="studio-pane hidden">
+            <div id="studio-result-empty" class="empty-state">
+              请先在「① 选择文献与重点」勾选多篇 PDF，再点击右下角按钮一键生成组会汇报 PPT 与结构化笔记。
+            </div>
+            <div id="studio-result-content" class="studio-result-content hidden">
+              <div id="studio-result-banner" class="studio-result-banner"></div>
+              <div class="studio-result-actions">
+                <button id="studio-btn-open-ppt" type="button" class="btn btn-primary hidden">🖥️ 打开 PPT</button>
+                <button id="studio-btn-reveal-dir" type="button" class="btn btn-ghost">📂 打开所在文件夹</button>
+                <button id="studio-btn-copy-md" type="button" class="btn btn-ghost">📋 复制结构化笔记</button>
+                <button id="studio-btn-send-result-ai" type="button" class="btn btn-ghost">💬 发给对话 AI 精修</button>
+              </div>
+
+              <div id="studio-slides-section" class="studio-preview-block hidden">
+                <div class="section-mini-head"><span>PPT 页面结构预览（含自动分页与演讲备注）</span></div>
+                <div id="studio-slides-grid" class="studio-slides-grid"></div>
+              </div>
+
+              <div class="studio-preview-block">
+                <div class="section-mini-head"><span>多文献结构化笔记预览 (Markdown)</span></div>
+                <pre id="studio-notes-preview" class="studio-notes-preview"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-foot studio-modal-foot">
+          <button id="studio-btn-ask-chat-ai" type="button" class="btn btn-ai-soft" title="将已选多篇文献划重点发给当前对话 AI，由 AI 深度提炼并直接调用插件生成高阶 PPT 与综述笔记">
+            ✨ 交给对话 AI 深度制作
+          </button>
+          <div class="modal-foot-right">
+            <button id="btn-studio-cancel" type="button" class="btn btn-ghost">关闭</button>
+            <button id="studio-btn-generate" type="button" class="btn btn-primary">一键生成 PPT 与笔记</button>
           </div>
         </div>
       </div>

@@ -1,8 +1,8 @@
 {
   "name": "zotero-pdf-translator",
   "displayName": "文献划词翻译",
-  "version": "1.2.0",
-  "description": "右侧边栏 PDF 学术文献划词翻译与 AI 问答阅读器，与本地及云端 Zotero 文献库深度联动：支持直接浏览与检索 Zotero 文集/标签并一键打开 PDF，鼠标划选任意段落弹出「翻译 / ✨ 问 AI / 📎 引用」操作条，既可即时多引擎/大模型翻译与高亮保存、回写 Zotero 笔记与 PDF 标注，也可针对选中段落直接输入问题向当前对话 AI 提问或多段累计引用到聊天输入框。",
+  "version": "1.3.0",
+  "description": "右侧边栏 PDF 学术文献划词翻译、AI 问答与组会汇报工坊插件，与 Zotero 7 文献库深度联动：支持划词即译、直接向 AI 提问、双语高亮与 Zotero 笔记回写，并支持跨多篇 PDF 文献划重点一键生成 16:9 学术组会汇报 PPT (.pptx) 与多文献结构化精读笔记 (.md)。",
   "author": {
     "name": "QiaoJL325",
     "url": "https://github.com/QiaoJL325"
@@ -16,6 +16,7 @@
   "suggestedPrompts": [
     "打开我的 Zotero 文献库，在侧栏挑一篇 PDF 开始划词翻译阅读",
     "在 Zotero 里搜索相关文献，直接打开 PDF 精读并划词提问",
+    "根据我在多篇文献 PDF 中划重点的内容，制作一份用于组会汇报的 PPT 和结构化笔记",
     "整理我刚才在文献划词翻译器里保存的高亮与译文笔记"
   ]
 }

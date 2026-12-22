@@ -245,3 +245,115 @@ export interface TranslateResult {
   durationMs: number;
   fallbackNote?: string;
 }
+
+export type PptThemeId = 'academic_navy' | 'nature_teal' | 'minimal_slate' | 'dark_tech';
+
+export type ReportLanguage = 'zh' | 'bilingual' | 'en';
+
+export type ReportOutputMode = 'both' | 'ppt' | 'notes';
+
+export type HighlightSemanticCategory = 'finding' | 'method' | 'data' | 'question' | 'background';
+
+export interface StudioHighlightItem {
+  id: string;
+  source: 'plugin' | 'zotero';
+  pageNum: number;
+  originalText: string;
+  cleanedText: string;
+  translatedText: string;
+  color: HighlightColor;
+  category: HighlightSemanticCategory;
+  comment?: string;
+  createdAt: number;
+}
+
+export interface StudioPaperSummary {
+  docId: string;
+  sourcePath: string;
+  fileName: string;
+  title: string;
+  authors: string[];
+  authorShort: string;
+  year: string;
+  publication: string;
+  doi: string;
+  abstract: string;
+  tags: string[];
+  zoteroItemKey?: string;
+  citations?: {
+    apa: string;
+    gbt: string;
+    bibtex: string;
+  };
+  updatedAt: number;
+  pluginHighlightCount: number;
+  zoteroAnnotationCount: number;
+  highlights: StudioHighlightItem[];
+}
+
+export interface MeetingSlideBullet {
+  tag: string;
+  color: HighlightColor;
+  headline: string;
+  detail?: string;
+  pageNum?: number;
+  comment?: string;
+}
+
+export interface MeetingSlidePaperSection {
+  paperIndex: number;
+  docId?: string;
+  title: string;
+  shortTitle: string;
+  citationLine: string;
+  doi?: string;
+  keyMetrics: string[];
+  coreTakeaway: string;
+  bullets: MeetingSlideBullet[];
+  speakerNotes: string;
+}
+
+export interface ComparisonRow {
+  paperLabel: string;
+  focus: string;
+  methodOrStrategy: string;
+  keyResults: string;
+  limitationsOrInsights: string;
+}
+
+export interface MeetingDeckPlan {
+  reportTitle: string;
+  subtitle: string;
+  presenter: string;
+  dateStr: string;
+  theme: PptThemeId;
+  language: ReportLanguage;
+  executiveSummary: string[];
+  papers: MeetingSlidePaperSection[];
+  comparisonRows: ComparisonRow[];
+  synthesisInsights: string[];
+  discussionQuestions: string[];
+  references: string[];
+  usedLlmSynthesis?: boolean;
+  llmModelUsed?: string;
+}
+
+export interface StudioSlidePreview {
+  index: number;
+  title: string;
+  kind: 'cover' | 'overview' | 'paper' | 'comparison' | 'synthesis' | 'references';
+  meta?: string;
+}
+
+export interface StudioGenerateResult {
+  cancelled: boolean;
+  pptPath?: string;
+  notesPath?: string;
+  slideCount?: number;
+  paperCount: number;
+  highlightCount: number;
+  notesMarkdown: string;
+  usedLlm: boolean;
+  llmWarning?: string;
+  slides?: StudioSlidePreview[];
+}
