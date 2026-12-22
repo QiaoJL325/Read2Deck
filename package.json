@@ -1,16 +1,16 @@
 {
   "name": "zotero-pdf-translator",
   "version": "1.8.0",
-  "description": "Dual Antigravity & OpenAI Codex MCP App plugin for side-pane / browser-companion academic PDF select-to-translate, direct Ask-AI reading, Zotero 7 library integration, and multi-paper group meeting PPTX & structured notes generation.",
+  "description": "Read2Deck — Side-pane AI academic PDF reader for Antigravity & OpenAI Codex: select-to-translate, Ask-AI, Zotero 7 sync, and 1-click group meeting PPTX & structured notes.",
   "license": "MIT",
   "author": "QiaoJL325 <qq0711072024@163.com>",
-  "homepage": "https://github.com/QiaoJL325/zotero-pdf-translator#readme",
+  "homepage": "https://github.com/QiaoJL325/Read2Deck#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/QiaoJL325/zotero-pdf-translator.git"
+    "url": "https://github.com/QiaoJL325/Read2Deck.git"
   },
   "bugs": {
-    "url": "https://github.com/QiaoJL325/zotero-pdf-translator/issues"
+    "url": "https://github.com/QiaoJL325/Read2Deck/issues"
   },
   "keywords": [
     "antigravity",

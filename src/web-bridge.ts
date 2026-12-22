@@ -66,7 +66,7 @@ function buildCompanionShellHtml(opts: {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>文献划词翻译阅读器 · Codex Companion</title>
+  <title>Read2Deck · Codex Companion</title>
   <style>
     html, body {
       margin: 0;
