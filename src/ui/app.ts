@@ -373,6 +373,7 @@ const setZoteroUid = $<HTMLInputElement>('set-zotero-uid');
 const setZoteroKey = $<HTMLInputElement>('set-zotero-key');
 const setZoteroKeyStatus = $<HTMLElement>('set-zotero-key-status');
 const btnClearZoteroKey = $<HTMLButtonElement>('btn-clear-zotero-key');
+const btnOpenOnboarding = $<HTMLButtonElement>('btn-open-onboarding');
 const setZoteroAnn = $<HTMLInputElement>('set-zotero-ann');
 const setTestOutput = $<HTMLDivElement>('set-test-output');
 
@@ -449,6 +450,19 @@ const zoteroGuideCopyRich = $<HTMLButtonElement>('zotero-guide-copy-rich');
 const zoteroGuideOpenSettings = $<HTMLButtonElement>('zotero-guide-open-settings');
 const zoteroGuideRetry = $<HTMLButtonElement>('zotero-guide-retry');
 
+const onboardingBackdrop = $<HTMLDivElement>('onboarding-backdrop');
+const onbBtnClose = $<HTMLButtonElement>('onb-btn-close');
+const onbZoteroEnable = $<HTMLInputElement>('onb-zotero-enable');
+const onbZoteroDir = $<HTMLInputElement>('onb-zotero-dir');
+const onbBtnPickZotero = $<HTMLButtonElement>('onb-btn-pick-zotero');
+const onbZoteroStatus = $<HTMLDivElement>('onb-zotero-status');
+const onbDesktopEnable = $<HTMLInputElement>('onb-desktop-enable');
+const onbDesktopHint = $<HTMLParagraphElement>('onb-desktop-hint');
+const onbCustomDir = $<HTMLInputElement>('onb-custom-dir');
+const onbBtnPickCustom = $<HTMLButtonElement>('onb-btn-pick-custom');
+const onbBtnSkip = $<HTMLButtonElement>('onb-btn-skip');
+const onbBtnSave = $<HTMLButtonElement>('onb-btn-save');
+
 const toastEl = $<HTMLDivElement>('toast');
 
 // ---------------------------------------------------------------------------
@@ -474,6 +488,10 @@ let settings: PublicTranslatorSettings = {
   zoteroUserId: '',
   zoteroWriteMode: 'auto',
   zoteroAlsoCreatePdfAnnotation: true,
+  onboardingCompleted: true,
+  zoteroConnected: false,
+  desktopScanEnabled: false,
+  customLocalDir: '',
   hasLlmApiKey: false,
   llmApiKeyMasked: '',
   hasDeeplApiKey: false,
@@ -1162,6 +1180,17 @@ function renderWelcomeLists(): void {
   welcomeTabList.innerHTML = '';
 
   if (activeWelcomeTab === 'local') {
+    if (!settings.desktopScanEnabled && !settings.customLocalDir?.trim() && localPdfs.length === 0) {
+      const box = document.createElement('div');
+      box.className = 'welcome-connect-card';
+      box.innerHTML = `
+        <div>尚未授权读取本机桌面与下载目录。所有文件仅在你本机读取，绝不上传。</div>
+        <button type="button" class="btn btn-tonal btn-sm act-connect-local">连接本机桌面 / 文献目录</button>
+      `;
+      box.querySelector('.act-connect-local')?.addEventListener('click', () => openOnboardingModal());
+      welcomeTabList.appendChild(box);
+      return;
+    }
     if (localPdfs.length === 0) {
       welcomeTabList.innerHTML = '<div class="empty-state">桌面与下载文件夹暂无 PDF，可点击上方输入框左侧「+」导入或直接拖入。</div>';
       return;
@@ -1212,6 +1241,17 @@ function renderWelcomeLists(): void {
   }
 
   if (activeWelcomeTab === 'zotero') {
+    if (settings.zoteroConnected === false) {
+      const box = document.createElement('div');
+      box.className = 'welcome-connect-card';
+      box.innerHTML = `
+        <div>尚未连接你的本地 Zotero 文献库。授权后可在本机无锁浏览文集、搜索 PDF 并同步笔记。</div>
+        <button type="button" class="btn btn-tonal btn-sm act-connect-zotero">连接我的 Zotero 文献库</button>
+      `;
+      box.querySelector('.act-connect-zotero')?.addEventListener('click', () => openOnboardingModal());
+      welcomeTabList.appendChild(box);
+      return;
+    }
     if (zoteroPdfItems.length === 0) {
       welcomeTabList.innerHTML = '<div class="empty-state">暂无带本地 PDF 的 Zotero 文献，点击「查看全部 →」浏览完整文献库。</div>';
       return;
@@ -5394,16 +5434,117 @@ async function saveSettingsFromModal(closeAfter = true): Promise<void> {
   if (clearZoteroKeyFlag) payload.clearZoteroApiKey = true;
   else if (setZoteroKey.value.trim()) payload.zoteroApiKey = setZoteroKey.value.trim();
 
-  const res = await callToolJson<{ settings: PublicTranslatorSettings; zoteroStatus: ZoteroStatus }>(
-    'reader_save_settings',
-    payload,
-  );
+  const res = await callToolJson<{
+    settings: PublicTranslatorSettings;
+    zoteroStatus: ZoteroStatus;
+    localPdfs?: LocalQuickPdfEntry[];
+  }>('reader_save_settings', payload);
   settings = res.settings;
   zoteroStatus = res.zoteroStatus;
+  if (Array.isArray(res.localPdfs)) localPdfs = res.localPdfs;
   updateTopbarAndRibbon();
   if (closeAfter) {
     settingsBackdrop.classList.add('hidden');
     showToast('设置已保存');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// First-Run & Re-Link Local Connection Wizard (Zotero + Desktop/Local Folders)
+// ---------------------------------------------------------------------------
+let onbValidateTimer: number | null = null;
+
+async function validateOnboardingZoteroDir(): Promise<void> {
+  if (!onbZoteroEnable.checked) {
+    onbZoteroStatus.className = 'onb-status-line';
+    onbZoteroStatus.textContent = '已取消勾选：暂不读取本地 Zotero 文献库（之后可随时在设置中开启）。';
+    return;
+  }
+  const dir = onbZoteroDir.value.trim();
+  if (!dir) {
+    onbZoteroStatus.className = 'onb-status-line warn';
+    onbZoteroStatus.textContent = '请选择或粘贴包含 zotero.sqlite 的 Zotero 数据目录。';
+    return;
+  }
+  try {
+    const res = await callToolJson<{ valid: boolean; dir: string; sqlitePath: string }>(
+      'reader_validate_zotero_dir',
+      { dir },
+    );
+    if (res.valid) {
+      onbZoteroStatus.className = 'onb-status-line ok';
+      onbZoteroStatus.textContent = `✓ 已在本机检测到 zotero.sqlite（${res.dir}）`;
+    } else {
+      onbZoteroStatus.className = 'onb-status-line warn';
+      onbZoteroStatus.textContent = `未在该目录找到 zotero.sqlite，请点击「选择目录」指向你的 Zotero 数据目录。`;
+    }
+  } catch {
+    onbZoteroStatus.className = 'onb-status-line';
+    onbZoteroStatus.textContent = '请确认该目录包含 zotero.sqlite 文件。';
+  }
+}
+
+function openOnboardingModal(): void {
+  const defaultZDir = settings.zoteroDataDir?.trim() || settings.detectedZoteroDir || '';
+  onbZoteroDir.value = defaultZDir;
+  onbZoteroEnable.checked = settings.onboardingCompleted
+    ? Boolean(settings.zoteroConnected)
+    : Boolean(settings.detectedZoteroExists);
+  onbDesktopEnable.checked = settings.onboardingCompleted ? Boolean(settings.desktopScanEnabled) : true;
+  onbCustomDir.value = settings.customLocalDir || '';
+
+  if (settings.detectedDesktopDirs && settings.detectedDesktopDirs.length > 0) {
+    onbDesktopHint.textContent = `快速列出本机桌面与下载中的 PDF（检测到：${settings.detectedDesktopDirs.slice(0, 2).join('、')}）。`;
+  } else {
+    onbDesktopHint.textContent = '快速列出你本机桌面与下载目录中的 PDF 文献，方便一键打开或导入 PPT 工坊。';
+  }
+
+  onboardingBackdrop.classList.remove('hidden');
+  void validateOnboardingZoteroDir();
+}
+
+async function saveOnboardingChoice(skipAll = false): Promise<void> {
+  onbBtnSave.disabled = true;
+  onbBtnSkip.disabled = true;
+  try {
+    const zoteroConnected = skipAll ? false : onbZoteroEnable.checked;
+    const desktopScanEnabled = skipAll ? false : onbDesktopEnable.checked;
+    const zoteroDataDir = skipAll ? settings.zoteroDataDir || '' : onbZoteroDir.value.trim();
+    const customLocalDir = skipAll ? '' : onbCustomDir.value.trim();
+
+    const res = await callToolJson<{
+      settings: PublicTranslatorSettings;
+      zoteroStatus: ZoteroStatus;
+      localPdfs?: LocalQuickPdfEntry[];
+    }>('reader_save_settings', {
+      onboardingCompleted: true,
+      zoteroConnected,
+      desktopScanEnabled,
+      zoteroDataDir,
+      customLocalDir,
+    });
+
+    settings = res.settings;
+    zoteroStatus = res.zoteroStatus;
+    if (Array.isArray(res.localPdfs)) localPdfs = res.localPdfs;
+    onboardingBackdrop.classList.add('hidden');
+    updateTopbarAndRibbon();
+    await refreshZoteroLibrary();
+    if (!currentDoc) renderWelcomeLists();
+
+    if (skipAll) {
+      showToast('已跳过自动连接，你随时可通过拖拽打开 PDF 或在设置中连接 Zotero');
+    } else {
+      const linked: string[] = [];
+      if (zoteroConnected && zoteroStatus.available) linked.push(`Zotero (${zoteroStatus.totalItems} 篇)`);
+      if (desktopScanEnabled || customLocalDir) linked.push(`本地目录 (${localPdfs.length} 篇 PDF)`);
+      showToast(linked.length > 0 ? `已连接：${linked.join(' · ')}` : '本地连接设置已保存', 3600);
+    }
+  } catch (err) {
+    showToast(`保存连接设置失败：${err instanceof Error ? err.message : String(err)}`, 4200);
+  } finally {
+    onbBtnSave.disabled = false;
+    onbBtnSkip.disabled = false;
   }
 }
 
@@ -6434,6 +6575,59 @@ function bindEvents(): void {
     setZoteroKey.value = '';
     setZoteroKeyStatus.textContent = '(保存后将清除)';
   });
+  btnOpenOnboarding.addEventListener('click', () => {
+    settingsBackdrop.classList.add('hidden');
+    openOnboardingModal();
+  });
+
+  // First-Run & Re-Link Local Connection Wizard events
+  onbBtnClose.addEventListener('click', () => onboardingBackdrop.classList.add('hidden'));
+  onboardingBackdrop.addEventListener('click', (e) => {
+    if (e.target === onboardingBackdrop) onboardingBackdrop.classList.add('hidden');
+  });
+  onbZoteroEnable.addEventListener('change', () => void validateOnboardingZoteroDir());
+  onbZoteroDir.addEventListener('input', () => {
+    if (onbValidateTimer !== null) window.clearTimeout(onbValidateTimer);
+    onbValidateTimer = window.setTimeout(() => void validateOnboardingZoteroDir(), 260);
+  });
+  onbBtnPickZotero.addEventListener('click', async () => {
+    onbBtnPickZotero.disabled = true;
+    try {
+      const res = await callToolJson<{ path: string | null; cancelled: boolean; error?: string | null }>(
+        'reader_pick_folder',
+        { kind: 'zotero', initialDir: onbZoteroDir.value.trim() || undefined },
+      );
+      if (res.error) showToast(res.error, 4000);
+      else if (res.path) {
+        onbZoteroDir.value = res.path;
+        onbZoteroEnable.checked = true;
+        await validateOnboardingZoteroDir();
+      }
+    } catch (err) {
+      showToast(`打开目录选择器失败：${err instanceof Error ? err.message : String(err)}`, 3800);
+    } finally {
+      onbBtnPickZotero.disabled = false;
+    }
+  });
+  onbBtnPickCustom.addEventListener('click', async () => {
+    onbBtnPickCustom.disabled = true;
+    try {
+      const res = await callToolJson<{ path: string | null; cancelled: boolean; error?: string | null }>(
+        'reader_pick_folder',
+        { kind: 'local', initialDir: onbCustomDir.value.trim() || undefined },
+      );
+      if (res.error) showToast(res.error, 4000);
+      else if (res.path) {
+        onbCustomDir.value = res.path;
+      }
+    } catch (err) {
+      showToast(`打开目录选择器失败：${err instanceof Error ? err.message : String(err)}`, 3800);
+    } finally {
+      onbBtnPickCustom.disabled = false;
+    }
+  });
+  onbBtnSkip.addEventListener('click', () => void saveOnboardingChoice(true));
+  onbBtnSave.addEventListener('click', () => void saveOnboardingChoice(false));
 
   // LLM quick presets
   const presets: Record<string, { base: string; model: string }> = {
@@ -6567,6 +6761,10 @@ function bindEvents(): void {
     );
 
     if (e.key === 'Escape') {
+      if (!onboardingBackdrop.classList.contains('hidden')) {
+        onboardingBackdrop.classList.add('hidden');
+        return;
+      }
       if (!zoteroGuideBackdrop.classList.contains('hidden')) {
         zoteroGuideBackdrop.classList.add('hidden');
         return;
@@ -6884,6 +7082,10 @@ async function init(): Promise<void> {
       await openPdf({ path: req.path, page: req.page });
     } else if (!currentDoc) {
       showWelcomeView();
+    }
+
+    if (!settings.onboardingCompleted) {
+      openOnboardingModal();
     }
   } catch (err) {
     console.error('[zotero-pdf-translator] connect error:', err);

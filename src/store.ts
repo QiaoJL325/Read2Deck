@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { detectSystemProxy } from './translator.js';
+import { detectZoteroProfilePrefs } from './zotero.js';
 import type {
   ContextPdfEntry,
   DocHighlightsFile,
@@ -49,6 +50,10 @@ export const DEFAULT_SETTINGS: TranslatorSettings = {
   zoteroApiKey: '',
   zoteroWriteMode: 'auto',
   zoteroAlsoCreatePdfAnnotation: true,
+  onboardingCompleted: false,
+  zoteroConnected: false,
+  desktopScanEnabled: false,
+  customLocalDir: '',
 };
 
 export function resolveDataDir(cliDataDir?: string): string {
@@ -152,6 +157,10 @@ function maskSecret(secret: string): string {
 
 export function toPublicSettings(s: TranslatorSettings): PublicTranslatorSettings {
   const { llmApiKey, deeplApiKey, zoteroApiKey, ...rest } = s;
+  const detectedZ = detectZoteroProfilePrefs();
+  const detectedZDir = s.zoteroDataDir.trim() || detectedZ.dataDir;
+  const detectedZExists = Boolean(detectedZDir && fs.existsSync(path.join(detectedZDir, 'zotero.sqlite')));
+  const detectedDesktopDirs = resolveQuickScanDirs().map((d) => d.dir);
   return {
     ...rest,
     hasLlmApiKey: Boolean(llmApiKey.trim()),
@@ -161,6 +170,9 @@ export function toPublicSettings(s: TranslatorSettings): PublicTranslatorSetting
     hasZoteroApiKey: Boolean(zoteroApiKey.trim()),
     zoteroApiKeyMasked: maskSecret(zoteroApiKey),
     detectedSystemProxy: detectSystemProxy(),
+    detectedZoteroDir: detectedZDir,
+    detectedZoteroExists: detectedZExists,
+    detectedDesktopDirs,
   };
 }
 
@@ -195,7 +207,14 @@ export class ReaderStore {
     try {
       if (fs.existsSync(this.settingsPath)) {
         const parsed = JSON.parse(fs.readFileSync(this.settingsPath, 'utf8')) as Partial<TranslatorSettings>;
-        return { ...DEFAULT_SETTINGS, ...parsed };
+        // Backward compatibility for existing installs created before onboarding flags existed:
+        // if settings.json already exists on disk without explicit connection flags, preserve prior connected behavior.
+        const legacyCompat: Partial<TranslatorSettings> = {
+          onboardingCompleted: parsed.onboardingCompleted ?? true,
+          zoteroConnected: parsed.zoteroConnected ?? true,
+          desktopScanEnabled: parsed.desktopScanEnabled ?? true,
+        };
+        return { ...DEFAULT_SETTINGS, ...legacyCompat, ...parsed };
       }
     } catch {
       // fall back to default
@@ -451,10 +470,34 @@ export class ReaderStore {
     options: number | { limit?: number; includeSubfolders?: boolean; forceRefreshDirs?: boolean } = {},
   ): LocalQuickPdfEntry[] {
     if (process.env.ZOTERO_PDF_TRANSLATOR_DISABLE_DESKTOP_SCAN === '1') return [];
+    const settings = this.getSettings();
+    const customDir = settings.customLocalDir?.trim() ? path.resolve(settings.customLocalDir.trim()) : '';
+    const hasCustomDir = Boolean(customDir && fs.existsSync(customDir));
+    if (!settings.desktopScanEnabled && !hasCustomDir && !process.env.ZOTERO_PDF_TRANSLATOR_QUICK_SCAN_DIRS?.trim()) {
+      return [];
+    }
     const opts = typeof options === 'number' ? { limit: options } : options;
     const limit = opts.limit ?? 240;
     const includeSubfolders = opts.includeSubfolders ?? true;
-    const dirs = resolveQuickScanDirs(Boolean(opts.forceRefreshDirs));
+    const dirs: QuickScanDir[] = settings.desktopScanEnabled || process.env.ZOTERO_PDF_TRANSLATOR_QUICK_SCAN_DIRS?.trim()
+      ? [...resolveQuickScanDirs(Boolean(opts.forceRefreshDirs))]
+      : [];
+    if (hasCustomDir) {
+      let canonicalCustom = customDir;
+      try {
+        canonicalCustom = fs.realpathSync.native(customDir);
+      } catch {
+        // keep resolved
+      }
+      const normCustom = process.platform === 'win32' ? canonicalCustom.toLowerCase() : canonicalCustom;
+      if (!dirs.some((d) => (process.platform === 'win32' ? d.dir.toLowerCase() : d.dir) === normCustom)) {
+        dirs.push({
+          dir: canonicalCustom,
+          kind: 'desktop',
+          label: path.basename(canonicalCustom) || '本地文件夹',
+        });
+      }
+    }
     const out: LocalQuickPdfEntry[] = [];
     const seen = new Set<string>();
     const now = Date.now();
@@ -1241,6 +1284,103 @@ function resolveQuickScanDirs(forceRefresh = false): QuickScanDir[] {
   cachedQuickScanDirs = candidates;
   cachedQuickScanDirsAt = now;
   return candidates;
+}
+
+export interface NativeFolderPickerResult {
+  path: string | null;
+  cancelled: boolean;
+  error?: string;
+}
+
+export async function openNativeFolderPicker(
+  title = '选择文件夹',
+  initialDir?: string,
+): Promise<NativeFolderPickerResult> {
+  if (process.platform === 'win32') {
+    const titleB64 = Buffer.from(title, 'utf8').toString('base64');
+    const initDirB64 =
+      initialDir && fs.existsSync(initialDir)
+        ? Buffer.from(path.resolve(initialDir), 'utf8').toString('base64')
+        : '';
+    const psScript = `
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true
+$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+$owner.ShowInTaskbar = $false
+$owner.Opacity = 0
+$owner.Width = 1
+$owner.Height = 1
+
+$dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+$dlg.Description = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${titleB64}'))
+$dlg.ShowNewFolderButton = $false
+if ('${initDirB64}'.Length -gt 0) {
+  try {
+    $init = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${initDirB64}'))
+    if ($init -and (Test-Path -LiteralPath $init)) { $dlg.SelectedPath = $init }
+  } catch {}
+}
+
+$owner.Show()
+$owner.Activate()
+$res = $dlg.ShowDialog($owner)
+$owner.Close()
+$owner.Dispose()
+
+if ($res -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) {
+  [Console]::Out.Write($dlg.SelectedPath)
+}
+`;
+    try {
+      const selected = await runPowerShellEncoded(psScript, 180_000);
+      return selected ? { path: path.resolve(selected), cancelled: false } : { path: null, cancelled: true };
+    } catch (err) {
+      return { path: null, cancelled: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  if (process.platform === 'darwin') {
+    const safeTitle = title.replace(/"/g, '\\"');
+    const defaultLoc =
+      initialDir && fs.existsSync(initialDir)
+        ? `default location POSIX file "${path.resolve(initialDir).replace(/"/g, '\\"')}"`
+        : '';
+    const appleScript = `POSIX path of (choose folder with prompt "${safeTitle}" ${defaultLoc})`;
+    return new Promise((resolve) => {
+      execFile('osascript', ['-e', appleScript], { encoding: 'utf8', timeout: 180_000 }, (err, stdout, stderr) => {
+        if (err) {
+          const msg = stderr?.trim() || err.message;
+          if (msg.includes('-128') || msg.toLowerCase().includes('user canceled')) {
+            return resolve({ path: null, cancelled: true });
+          }
+          return resolve({ path: null, cancelled: false, error: msg });
+        }
+        const p = (stdout || '').trim();
+        resolve(p ? { path: p, cancelled: false } : { path: null, cancelled: true });
+      });
+    });
+  }
+
+  return new Promise((resolve) => {
+    const args = ['--file-selection', '--directory', `--title=${title}`];
+    if (initialDir && fs.existsSync(initialDir)) {
+      args.push(`--filename=${path.resolve(initialDir)}/`);
+    }
+    execFile('zenity', args, { encoding: 'utf8', timeout: 180_000 }, (err, stdout) => {
+      if (!err && stdout?.trim()) {
+        return resolve({ path: path.resolve(stdout.trim()), cancelled: false });
+      }
+      if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+        return resolve({ path: null, cancelled: false, error: '未检测到系统目录选择器 (zenity)，请手动粘贴目录路径。' });
+      }
+      resolve({ path: null, cancelled: true });
+    });
+  });
 }
 
 export interface NativePickerResult {

@@ -676,7 +676,10 @@
           </div>
 
           <div id="set-zotero-section" class="set-section">
-            <h3>Zotero 联动</h3>
+            <div class="set-section-head">
+              <h3>Zotero 与本地目录联动</h3>
+              <button id="btn-open-onboarding" type="button" class="link-btn">运行连接向导</button>
+            </div>
             <div id="set-zotero-info" class="info-box">正在检测本地 Zotero 配置…</div>
             <div class="set-grid">
               <label class="set-field">
@@ -1028,6 +1031,54 @@
             <button id="zotero-guide-retry" type="button" class="btn btn-text zotero-guide-btn">
               已关闭 Zotero 桌面端，重试本地写入
             </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- First-Run & Re-Link Local Connection Wizard (Zotero + Desktop/Local Folders) -->
+    <div id="onboarding-backdrop" class="modal-backdrop hidden">
+      <div class="modal-card onb-card" role="dialog" aria-label="连接本地文献环境">
+        <div class="modal-head">
+          <div class="modal-head-col">
+            <h2>连接你的本地文献环境</h2>
+            <span class="modal-sub">所有文件仅在你本机读取，不会上传或共享给他人</span>
+          </div>
+          <button id="onb-btn-close" class="icon-btn" title="关闭 (Esc)" aria-label="关闭"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        </div>
+        <div class="modal-body">
+          <div class="onb-step">
+            <label class="check-row onb-step-head">
+              <input id="onb-zotero-enable" type="checkbox" checked />
+              <strong>1. 连接你的本地 Zotero 文献库</strong>
+            </label>
+            <p class="onb-step-desc">无锁只读你本机的 <code>zotero.sqlite</code>，支持按文集浏览、划词翻译并同步笔记。</p>
+            <div class="key-row">
+              <input id="onb-zotero-dir" type="text" placeholder="选择包含 zotero.sqlite 的 Zotero 数据目录…" />
+              <button id="onb-btn-pick-zotero" type="button" class="mini-btn">选择目录</button>
+            </div>
+            <div id="onb-zotero-status" class="onb-status-line">正在检测本机 Zotero 目录…</div>
+          </div>
+
+          <div class="onb-step">
+            <label class="check-row onb-step-head">
+              <input id="onb-desktop-enable" type="checkbox" checked />
+              <strong>2. 连接你的桌面与下载文件夹</strong>
+            </label>
+            <p id="onb-desktop-hint" class="onb-step-desc">快速列出你本机桌面与下载目录中的 PDF 文献，方便一键打开或导入 PPT 工坊。</p>
+            <label class="set-field" style="margin-top:6px">
+              <span>额外本地文献文件夹（可选，例如论文资料目录）</span>
+              <div class="key-row">
+                <input id="onb-custom-dir" type="text" placeholder="留空表示仅扫描桌面与下载" />
+                <button id="onb-btn-pick-custom" type="button" class="mini-btn">选择目录</button>
+              </div>
+            </label>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button id="onb-btn-skip" type="button" class="btn btn-text">暂不连接，仅手动拖拽</button>
+          <div class="modal-foot-right">
+            <button id="onb-btn-save" type="button" class="btn btn-primary">连接并开始使用</button>
           </div>
         </div>
       </div>

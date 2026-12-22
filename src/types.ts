@@ -122,6 +122,11 @@ export interface TranslatorSettings {
   zoteroApiKey: string;
   zoteroWriteMode: 'auto' | 'web_api' | 'local_sqlite';
   zoteroAlsoCreatePdfAnnotation: boolean;
+  // First-run local connection authorization (stored strictly on user's local machine)
+  onboardingCompleted: boolean;
+  zoteroConnected: boolean;
+  desktopScanEnabled: boolean;
+  customLocalDir: string;
 }
 
 export interface ZoteroCollection {
@@ -244,6 +249,9 @@ export interface PublicTranslatorSettings extends Omit<TranslatorSettings, 'llmA
   hasZoteroApiKey: boolean;
   zoteroApiKeyMasked: string;
   detectedSystemProxy: string | null;
+  detectedZoteroDir?: string;
+  detectedZoteroExists?: boolean;
+  detectedDesktopDirs?: string[];
 }
 
 export interface TranslateResult {

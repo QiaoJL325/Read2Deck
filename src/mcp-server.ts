@@ -13,6 +13,7 @@ import {
 import {
   computeDocId,
   openLocalPathInOs,
+  openNativeFolderPicker,
   openNativePdfPicker,
   ReaderStore,
   resolveDataDir,
@@ -1467,6 +1468,10 @@ server.registerTool(
       clearZoteroApiKey: z.boolean().optional(),
       zoteroWriteMode: z.enum(['auto', 'web_api', 'local_sqlite']).optional(),
       zoteroAlsoCreatePdfAnnotation: z.boolean().optional(),
+      onboardingCompleted: z.boolean().optional(),
+      zoteroConnected: z.boolean().optional(),
+      desktopScanEnabled: z.boolean().optional(),
+      customLocalDir: z.string().optional(),
     },
     _meta: APP_ONLY_META,
   },
@@ -1503,6 +1508,18 @@ server.registerTool(
     if (input.zoteroAlsoCreatePdfAnnotation !== undefined) {
       patch.zoteroAlsoCreatePdfAnnotation = input.zoteroAlsoCreatePdfAnnotation;
     }
+    if (input.onboardingCompleted !== undefined) {
+      patch.onboardingCompleted = input.onboardingCompleted;
+    }
+    if (input.zoteroConnected !== undefined) {
+      patch.zoteroConnected = input.zoteroConnected;
+    }
+    if (input.desktopScanEnabled !== undefined) {
+      patch.desktopScanEnabled = input.desktopScanEnabled;
+    }
+    if (input.customLocalDir !== undefined) {
+      patch.customLocalDir = input.customLocalDir.trim();
+    }
 
     const updated = store.updateSettings(patch);
     zotero.invalidateCache();
@@ -1512,6 +1529,7 @@ server.registerTool(
       structuredContent: {
         settings: toPublicSettings(updated),
         zoteroStatus,
+        localPdfs: store.discoverQuickLocalPdfs({ forceRefreshDirs: true }),
       },
     };
   },
@@ -1541,6 +1559,61 @@ server.registerTool(
     return {
       content: [{ type: 'text' as const, text: res.translatedText }],
       structuredContent: res as unknown as Record<string, unknown>,
+    };
+  },
+);
+
+server.registerTool(
+  'reader_pick_folder',
+  {
+    description: 'App-only: open native OS folder picker for linking user Zotero data directory or custom local PDF folder.',
+    inputSchema: {
+      kind: z.enum(['zotero', 'local']).optional(),
+      initialDir: z.string().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ kind, initialDir }) => {
+    const title =
+      kind === 'zotero'
+        ? '选择你的 Zotero 数据目录（包含 zotero.sqlite 的文件夹）'
+        : '选择你的本地 PDF 文献文件夹';
+    const picked = await openNativeFolderPicker(title, initialDir);
+    const hasZoteroSqlite =
+      Boolean(picked.path) && fs.existsSync(path.join(picked.path!, 'zotero.sqlite'));
+    return {
+      content: [{ type: 'text' as const, text: picked.path || picked.error || 'cancelled' }],
+      structuredContent: {
+        path: picked.path,
+        cancelled: picked.cancelled,
+        error: picked.error ?? null,
+        hasZoteroSqlite,
+      },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_validate_zotero_dir',
+  {
+    description: 'App-only: check whether a local folder contains a valid zotero.sqlite database.',
+    inputSchema: {
+      dir: z.string(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ dir }) => {
+    const cleaned = dir.trim();
+    const resolved = cleaned ? path.resolve(cleaned) : '';
+    const sqlitePath = resolved ? path.join(resolved, 'zotero.sqlite') : '';
+    const valid = Boolean(sqlitePath && fs.existsSync(sqlitePath));
+    return {
+      content: [{ type: 'text' as const, text: valid ? 'valid' : 'missing' }],
+      structuredContent: {
+        valid,
+        dir: resolved,
+        sqlitePath,
+      },
     };
   },
 );

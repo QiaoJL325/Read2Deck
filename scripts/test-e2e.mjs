@@ -317,6 +317,7 @@ try {
   assert.ok(html.includes('id="studio-local-picker"'), 'Inline Studio local/Desktop reference picker must be present');
   assert.ok(html.includes('id="studio-file-input"'), 'Dedicated Studio file input must be present');
   assert.ok(html.includes('id="studio-btn-generate"'), 'Meeting PPT generate button must be present');
+  assert.ok(html.includes('id="onboarding-backdrop"'), 'First-run local connection wizard modal must be present');
   console.log(`   OK: app.html is ${(Buffer.byteLength(html, 'utf8') / (1024 * 1024)).toFixed(2)} MiB`);
 
   console.log('3. Checking registered tools & entrypoints...');
@@ -340,6 +341,10 @@ try {
   assert.ok(tools.tools.some((t) => t.name === 'reader_open_web_companion'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_delete_history'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_close_pdf'));
+  assert.ok(tools.tools.some((t) => t.name === 'reader_pick_folder'));
+  assert.ok(tools.tools.some((t) => t.name === 'reader_validate_zotero_dir'));
+  assert.ok(tools.tools.some((t) => t.name === 'reader_studio_reset'));
+  assert.ok(tools.tools.some((t) => t.name === 'reader_clear_highlights'));
   const hlToolSchema = tools.tools.find((t) => t.name === 'reader_save_highlight')?.inputSchema;
   assert.ok(
     !Array.isArray(hlToolSchema?.properties?.highlight?.properties?.pdfRects?.items?.items),
@@ -347,10 +352,25 @@ try {
   );
   console.log(`   OK: ${tools.tools.length} tools registered`);
 
-  console.log('4. Pointing server to isolated mock Zotero 7 library & testing search...');
+  console.log('4. Testing fresh-install opt-in privacy guard, Zotero dir validation & mock Zotero 7 search...');
+  const freshSettings = await client.callTool({ name: 'reader_get_settings', arguments: {} });
+  assert.equal(freshSettings.structuredContent.settings.onboardingCompleted, false, 'Fresh install must require onboarding');
+  assert.equal(freshSettings.structuredContent.settings.zoteroConnected, false, 'Fresh install must not silently connect Zotero');
+  assert.equal(freshSettings.structuredContent.settings.desktopScanEnabled, false, 'Fresh install must not silently scan Desktop');
+  assert.equal(freshSettings.structuredContent.zoteroStatus.available, false, 'Disconnected Zotero must report available=false');
+
+  const valZ = await client.callTool({
+    name: 'reader_validate_zotero_dir',
+    arguments: { dir: tmpZoteroDir },
+  });
+  assert.equal(valZ.structuredContent.valid, true, 'Mock Zotero dir must validate as containing zotero.sqlite');
+
   await client.callTool({
     name: 'reader_save_settings',
     arguments: {
+      onboardingCompleted: true,
+      zoteroConnected: true,
+      desktopScanEnabled: true,
       zoteroDataDir: tmpZoteroDir,
       zoteroWriteMode: 'local_sqlite',
       zoteroAlsoCreatePdfAnnotation: true,
@@ -538,20 +558,20 @@ try {
   const up1 = await client.callTool({
     name: 'reader_upload_pdf',
     arguments: {
-      fileName: '朱磊 - 2025 - Organic Solar Cells (测试).pdf',
+      fileName: '陈明 - 2025 - Organic Solar Cells (测试).pdf',
       chunkBase64: b64,
       chunkIndex: 0,
       totalChunks: 1,
     },
   });
   assert.equal(up1.structuredContent.done, true);
-  assert.ok(up1.structuredContent.fileName.includes('朱磊 - 2025 - Organic Solar Cells (测试).pdf'));
+  assert.ok(up1.structuredContent.fileName.includes('陈明 - 2025 - Organic Solar Cells (测试).pdf'));
 
   // Re-uploading the exact same PDF content must resolve to the exact same path so highlights persist!
   const up2 = await client.callTool({
     name: 'reader_upload_pdf',
     arguments: {
-      fileName: '朱磊 - 2025 - Organic Solar Cells (测试).pdf',
+      fileName: '陈明 - 2025 - Organic Solar Cells (测试).pdf',
       chunkBase64: b64,
       chunkIndex: 0,
       totalChunks: 1,

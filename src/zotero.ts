@@ -342,7 +342,12 @@ export class ZoteroService {
     };
   }
 
-  private loadSnapshot(settings?: Pick<TranslatorSettings, 'zoteroDataDir'>): SnapshotCache {
+  private loadSnapshot(
+    settings?: Pick<TranslatorSettings, 'zoteroDataDir'> & { zoteroConnected?: boolean },
+  ): SnapshotCache {
+    if (settings?.zoteroConnected === false) {
+      throw new Error('尚未连接 Zotero 文献库，请先在连接向导中授权并选择你的本地 Zotero 数据目录。');
+    }
     const dataDir = this.resolveDataDir(settings);
     const sqlitePath = path.join(dataDir, 'zotero.sqlite');
     if (!fs.existsSync(sqlitePath)) {
@@ -787,14 +792,28 @@ export class ZoteroService {
   async getStatus(settings: TranslatorSettings): Promise<ZoteroStatus> {
     const dataDir = this.resolveDataDir(settings);
     const sqlitePath = path.join(dataDir, 'zotero.sqlite');
+    const webApiConfigured = Boolean(
+      settings.zoteroUserId.trim() && settings.zoteroApiKey.trim(),
+    );
+    if (settings.zoteroConnected === false) {
+      return {
+        available: false,
+        dataDir,
+        sqlitePath,
+        desktopRunning: false,
+        localApiReachable: false,
+        webApiConfigured,
+        totalItems: 0,
+        totalPdfs: 0,
+        totalCollections: 0,
+        error: '尚未连接 Zotero 文献库，请先在连接向导中选择并授权你的本地 Zotero 目录。',
+      };
+    }
     const [localApiReachable, processRunning] = await Promise.all([
       this.pingLocalApi(),
       Promise.resolve(this.isZoteroProcessRunning()),
     ]);
     const desktopRunning = localApiReachable || processRunning;
-    const webApiConfigured = Boolean(
-      settings.zoteroUserId.trim() && settings.zoteroApiKey.trim(),
-    );
 
     try {
       const snap = this.loadSnapshot(settings);
@@ -982,7 +1001,7 @@ export class ZoteroService {
       }
     }
 
-    // Fallback 2: fuzzy normalized stem match (handles uploaded/sanitized PDF names like "朱磊_-_2024_-_Achieving_20_8__...")
+    // Fallback 2: fuzzy normalized stem match (handles uploaded/sanitized PDF names like "Author_-_2025_-_Sample_Paper_Title...")
     const compact = (s: string) =>
       path
         .parse(s)
