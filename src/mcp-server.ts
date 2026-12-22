@@ -36,6 +36,7 @@ import {
   sanitizeOutputBaseName,
 } from './presentation.js';
 import { TranslationService } from './translator.js';
+import { openUrlInOsBrowser, startWebBridge, type WebBridgeInstance } from './web-bridge.js';
 import { ZoteroService } from './zotero.js';
 import type {
   HighlightColor,
@@ -50,7 +51,7 @@ import type {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const APP_URI = `ui://zotero-pdf-translator/app-v${APP_VERSION}.html`;
 const LEGACY_APP_URI = 'ui://zotero-pdf-translator/app.html';
 const DEFAULT_CHUNK_BYTES = 512 * 1024;
@@ -99,6 +100,78 @@ const server = new McpServer({
   name: 'zotero-pdf-translator',
   version: APP_VERSION,
 });
+
+interface RegisteredBridgeTool {
+  handler: (args: Record<string, unknown>) => Promise<{
+    content?: Array<{ type: string; text?: string }>;
+    structuredContent?: Record<string, unknown>;
+    isError?: boolean;
+  }>;
+}
+const bridgeTools = new Map<string, RegisteredBridgeTool>();
+const origRegisterTool = server.registerTool.bind(server);
+(server as unknown as { registerTool: typeof server.registerTool }).registerTool = ((
+  name: string,
+  config: { inputSchema?: Record<string, z.ZodTypeAny> | z.ZodTypeAny },
+  cb: (
+    args: Record<string, unknown>,
+    extra: unknown,
+  ) => Promise<{
+    content?: Array<{ type: string; text?: string }>;
+    structuredContent?: Record<string, unknown>;
+    isError?: boolean;
+  }>,
+) => {
+  let zodSchema: z.ZodTypeAny | undefined;
+  if (config?.inputSchema) {
+    zodSchema =
+      config.inputSchema instanceof z.ZodType
+        ? config.inputSchema
+        : z.object(config.inputSchema as Record<string, z.ZodTypeAny>);
+  }
+  bridgeTools.set(name, {
+    handler: async (rawArgs) => {
+      const parsed = zodSchema ? (zodSchema.parse(rawArgs ?? {}) as Record<string, unknown>) : rawArgs ?? {};
+      return cb(parsed, {});
+    },
+  });
+  return (origRegisterTool as (...a: unknown[]) => unknown)(name, config, cb);
+}) as typeof server.registerTool;
+
+let webBridgePromise: Promise<WebBridgeInstance> | null = null;
+function ensureWebBridge(port?: number): Promise<WebBridgeInstance> {
+  if (!webBridgePromise) {
+    webBridgePromise = startWebBridge({
+      appVersion: APP_VERSION,
+      port,
+      readAppHtml: () => {
+        const htmlPath = getAppHtmlPath();
+        if (!fs.existsSync(htmlPath)) {
+          throw new Error(`找不到前端页面文件：${htmlPath}，请先运行 npm run build。`);
+        }
+        return fs.readFileSync(htmlPath, 'utf-8');
+      },
+      invokeTool: async (name, args) => {
+        const entry = bridgeTools.get(name);
+        if (!entry) {
+          return { isError: true, content: [{ type: 'text', text: `Unknown tool: ${name}` }] };
+        }
+        try {
+          return await entry.handler(args);
+        } catch (err) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: err instanceof Error ? err.message : String(err) }],
+          };
+        }
+      },
+    }).catch((err) => {
+      webBridgePromise = null;
+      throw err;
+    });
+  }
+  return webBridgePromise;
+}
 
 function readAppHtmlResource(uri: string) {
   const htmlPath = getAppHtmlPath();
@@ -177,6 +250,10 @@ registerAppTool(
         .optional()
         .describe('可选：按标题/作者/关键词搜索 Zotero 含 PDF 文献并直接打开最匹配的一篇'),
       page: z.number().int().min(1).optional().describe('可选：初始跳转页码（从 1 开始）'),
+      openInBrowser: z
+        .boolean()
+        .optional()
+        .describe('可选：在默认浏览器中打开本地伴随阅读窗口（适合 Codex CLI 纯终端环境或独立大屏阅读）'),
     },
     _meta: {
       ui: {
@@ -283,27 +360,46 @@ registerAppTool(
     const initialPage = args?.page ?? (initialPath ? store.getLastPage(initialPath) : 1);
     const recentFiles = store.listRecentPdfs();
 
-    const textSummary = errorMsg
-      ? `打开文献划词翻译面板提示：${errorMsg}（右侧面板已打开，可在左侧 Zotero 文献库抽屉中手动挑选或检索文献）。`
+    const structuredPayload: Record<string, unknown> = {
+      initialPath,
+      initialPaths,
+      initialPage,
+      error: errorMsg,
+      skippedErrors,
+      zoteroStatus,
+      recentFiles,
+      contextPdfs,
+      localPdfs: store.discoverQuickLocalPdfs(),
+      highlightedPaperCount: store.listAllHighlightFiles().length,
+      settings: toPublicSettings(settings),
+    };
+
+    let webUrl: string | undefined;
+    if (args?.openInBrowser) {
+      try {
+        const bridge = await ensureWebBridge();
+        webUrl = bridge.createLaunchUrl(structuredPayload);
+        structuredPayload.webUrl = webUrl;
+        if (process.env.ZPT_NO_AUTO_BROWSER !== '1') {
+          await openUrlInOsBrowser(webUrl).catch(() => {});
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errorMsg = errorMsg ? `${errorMsg}；本地浏览器服务启动失败：${msg}` : `本地浏览器服务启动失败：${msg}`;
+        structuredPayload.error = errorMsg;
+      }
+    }
+
+    const baseSummary = errorMsg
+      ? `打开文献划词翻译面板提示：${errorMsg}（可在 Zotero 文献库抽屉中手动挑选或检索文献）。`
       : initialPath
-        ? `已在右侧「文献翻译」面板打开：${resolvedZoteroTitle || path.basename(initialPath)}（${initialPath}）。用户可直接用鼠标拖选 PDF 中任意段落即时翻译、高亮保存并同步到 Zotero 笔记。`
-        : `已在右侧打开「文献翻译」面板（检测到本地 Zotero 库共 ${zoteroStatus.totalItems} 篇文献 / ${zoteroStatus.totalPdfs} 篇含 PDF）。用户可直接在面板内浏览 Zotero 分类并一键打开 PDF 划词翻译。`;
+        ? `已在「文献翻译」阅读器打开：${resolvedZoteroTitle || path.basename(initialPath)}（${initialPath}）。用户可直接用鼠标拖选 PDF 中任意段落即时翻译、高亮保存并同步到 Zotero 笔记。`
+        : `已打开「文献翻译」阅读器（检测到本地 Zotero 库共 ${zoteroStatus.totalItems} 篇文献 / ${zoteroStatus.totalPdfs} 篇含 PDF）。用户可直接浏览 Zotero 分类并一键打开 PDF 划词翻译。`;
+    const textSummary = webUrl ? `${baseSummary}\n本地浏览器伴随阅读地址：${webUrl}` : baseSummary;
 
     return {
       content: [{ type: 'text' as const, text: textSummary }],
-      structuredContent: {
-        initialPath,
-        initialPaths,
-        initialPage,
-        error: errorMsg,
-        skippedErrors,
-        zoteroStatus,
-        recentFiles,
-        contextPdfs,
-        localPdfs: store.discoverQuickLocalPdfs(),
-        highlightedPaperCount: store.listAllHighlightFiles().length,
-        settings: toPublicSettings(settings),
-      },
+      structuredContent: structuredPayload,
     };
   },
 );
@@ -2142,7 +2238,83 @@ server.registerTool(
   },
 );
 
+server.registerTool(
+  'reader_open_web_companion',
+  {
+    description: 'App-only: launch localhost browser companion window with current PDF state.',
+    inputSchema: {
+      path: z.string().nullish(),
+      page: z.number().int().min(1).nullish(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ path: targetPath, page }) => {
+    const settings = store.getSettings();
+    const zoteroStatus = await zotero.getStatus(settings);
+    const initialPath = targetPath?.trim() || store.getActivePath() || null;
+    const bridge = await ensureWebBridge();
+    const url = bridge.createLaunchUrl({
+      initialPath,
+      initialPaths: initialPath ? [initialPath] : [],
+      initialPage: page ?? (initialPath ? store.getLastPage(initialPath) : 1),
+      zoteroStatus,
+      recentFiles: store.listRecentPdfs(),
+      contextPdfs: store.discoverContextPdfs(),
+      localPdfs: store.discoverQuickLocalPdfs(),
+      highlightedPaperCount: store.listAllHighlightFiles().length,
+      settings: toPublicSettings(settings),
+    });
+    if (process.env.ZPT_NO_AUTO_BROWSER !== '1') {
+      await openUrlInOsBrowser(url);
+    }
+    return {
+      content: [{ type: 'text', text: url }],
+      structuredContent: { ok: true, url },
+    };
+  },
+);
+
 async function main(): Promise<void> {
+  if (process.argv.includes('--web')) {
+    const portArg = getCliArg('--port=');
+    const port = portArg ? Number.parseInt(portArg, 10) : 0;
+    const initialPathArg = getCliArg('--path=');
+    const zoteroKeyArg = getCliArg('--zotero-key=');
+    const noOpen = process.argv.includes('--no-open') || process.env.ZPT_NO_AUTO_BROWSER === '1';
+
+    let initialPayload: Record<string, unknown> | undefined;
+    if (initialPathArg || zoteroKeyArg) {
+      const openEntry = bridgeTools.get('open_pdf_translator');
+      if (openEntry) {
+        const res = await openEntry.handler({
+          path: initialPathArg || undefined,
+          zoteroKey: zoteroKeyArg || undefined,
+        });
+        initialPayload = res.structuredContent;
+      }
+    }
+
+    const bridge = await ensureWebBridge(Number.isFinite(port) && port >= 0 ? port : 0);
+    const launchUrl = bridge.createLaunchUrl(initialPayload);
+    if (process.argv.includes('--json')) {
+      console.log(JSON.stringify({ ok: true, url: launchUrl, port: bridge.port, dataDir }));
+    } else {
+      console.log(`\n文献划词翻译阅读器 (Web Companion v${APP_VERSION}) 已启动：`);
+      console.log(`  URL: ${launchUrl}`);
+      console.log(`  数据目录: ${dataDir}`);
+      console.log('  按 Ctrl+C 退出服务。\n');
+    }
+    if (!noOpen) {
+      await openUrlInOsBrowser(launchUrl).catch(() => {});
+    }
+    const shutdown = () => {
+      void bridge.close().finally(() => process.exit(0));
+    };
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
+    return;
+  }
+
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

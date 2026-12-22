@@ -77,7 +77,11 @@ interface OutlineEntry {
 // ---------------------------------------------------------------------------
 // MCP App SDK setup (handlers registered BEFORE connect!)
 // ---------------------------------------------------------------------------
-const app = new App({ name: '文献划词翻译', version: '1.7.0' }, {}, { autoResize: false });
+const app = new App(
+  { name: '文献划词翻译', version: '1.8.0' },
+  { availableDisplayModes: ['inline', 'fullscreen'] },
+  { autoResize: false },
+);
 const pdfAssetCache = new Map<string, Uint8Array>();
 
 const HIGHLIGHT_SWATCH_HEX: Record<HighlightColor, string> = {
@@ -199,6 +203,8 @@ const prefsMenu = $<HTMLDivElement>('prefs-menu');
 const prefsSelectMode = $<HTMLDivElement>('prefs-select-mode');
 const prefsReadingTheme = $<HTMLDivElement>('prefs-reading-theme');
 const prefsActFind = $<HTMLButtonElement>('prefs-act-find');
+const prefsActExpand = $<HTMLButtonElement>('prefs-act-expand');
+const prefsActWebPopout = $<HTMLButtonElement>('prefs-act-web-popout');
 const btnSettings = $<HTMLButtonElement>('btn-settings');
 
 const tabsBar = $<HTMLDivElement>('tabs-bar');
@@ -2899,7 +2905,7 @@ async function sendAskAiQuestion(): Promise<void> {
   canSendMessage = Boolean(caps?.message);
 
   if (!canSendMessage) {
-    await copyText(text, '当前独立视图无对话窗口：已复制提问内容，请在对话右侧边栏打开即可一键发送');
+    await copyText(text, '已复制提问内容，直接粘贴到当前 AI 对话框即可');
     closeAskAiPopover();
     return;
   }
@@ -4880,7 +4886,7 @@ async function sendStudioToChatAi(): Promise<void> {
   const caps = app.getHostCapabilities();
   canSendMessage = Boolean(caps?.message);
   if (!canSendMessage) {
-    await copyText(prompt, '当前独立视图无对话窗口，已复制多文献汇总提示词');
+    await copyText(prompt, '已复制多文献汇总提示词，直接粘贴到当前 AI 对话框即可深度制作 PPT');
     return;
   }
 
@@ -5281,6 +5287,26 @@ function bindEvents(): void {
   prefsActFind.addEventListener('click', () => {
     prefsMenu.classList.add('hidden');
     openQuickFindBar();
+  });
+  prefsActExpand.addEventListener('click', async () => {
+    prefsMenu.classList.add('hidden');
+    try {
+      await app.requestDisplayMode({ mode: 'fullscreen' });
+    } catch {
+      showToast('请在宿主面板右上角点击展开按钮切换到侧栏/全屏视图');
+    }
+  });
+  prefsActWebPopout.addEventListener('click', async () => {
+    prefsMenu.classList.add('hidden');
+    try {
+      const res = await callToolJson<{ ok: boolean; url: string }>('reader_open_web_companion', {
+        path: currentDoc?.sourcePath || null,
+        page: currentPageNum || 1,
+      });
+      if (res.url) showToast('已在默认浏览器打开独立阅读窗口');
+    } catch (err) {
+      showToast(`打开浏览器窗口失败：${err instanceof Error ? err.message : String(err)}`);
+    }
   });
 
   btnPrevPage.addEventListener('click', () => scrollToPage(currentPageNum - 1));
@@ -6228,12 +6254,26 @@ app.ontoolresult = (result) => {
   }
 };
 
-app.onhostcontextchanged = (ctx) => {
+function applyHostDisplayContext(ctx?: ReturnType<typeof app.getHostContext>): void {
+  if (!ctx) return;
   if (ctx.theme) {
     applyDocumentTheme(ctx.theme);
     document.documentElement.dataset.theme = ctx.theme;
   }
   if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+
+  const isInline = ctx.displayMode === 'inline';
+  const canFullscreen = Array.isArray(ctx.availableDisplayModes) && ctx.availableDisplayModes.includes('fullscreen');
+  prefsActExpand.classList.toggle('hidden', !(isInline && canFullscreen));
+
+  // Ensure inline embeds (e.g. Codex Desktop chat card before expanding to side-panel) get a comfortable reading height
+  if (isInline && window.innerHeight < 520) {
+    void app.sendSizeChanged({ height: 680 }).catch(() => {});
+  }
+}
+
+app.onhostcontextchanged = (ctx) => {
+  applyHostDisplayContext(ctx);
 };
 
 async function init(): Promise<void> {
@@ -6241,12 +6281,11 @@ async function init(): Promise<void> {
   try {
     await app.connect();
     connected = true;
-    const ctx = app.getHostContext();
-    if (ctx?.theme) {
-      applyDocumentTheme(ctx.theme);
-      document.documentElement.dataset.theme = ctx.theme;
-    }
-    if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+    const hostInfo = app.getHostVersion();
+    const isWebCompanion = hostInfo?.name === 'codex-web-companion';
+    prefsActWebPopout.classList.toggle('hidden', isWebCompanion);
+
+    applyHostDisplayContext(app.getHostContext());
 
     const caps = app.getHostCapabilities();
     canSendMessage = Boolean(caps?.message);

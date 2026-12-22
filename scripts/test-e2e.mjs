@@ -226,6 +226,7 @@ const tmpUploadCopyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zpt-e2e-upload-'
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [serverEntry, `--data-dir=${tmpDataDir}`],
+  env: { ...process.env, ZPT_NO_AUTO_BROWSER: '1' },
   stderr: 'pipe',
 });
 const client = new Client({ name: 'zpt-e2e-test', version: '1.3.0' });
@@ -238,7 +239,7 @@ try {
 
   console.log('2. Checking MCP App UI resource...');
   const resources = await client.listResources();
-  const appRes = resources.resources.find((r) => r.uri === 'ui://zotero-pdf-translator/app-v1.7.0.html');
+  const appRes = resources.resources.find((r) => r.uri === 'ui://zotero-pdf-translator/app-v1.8.0.html');
   assert.ok(appRes, 'Versioned UI resource must be registered');
   assert.equal(appRes.mimeType, 'text/html;profile=mcp-app');
   assert.ok(
@@ -261,6 +262,8 @@ try {
   assert.ok(html.includes('id="prefs-menu"'), 'Consolidated reading preferences menu must be present');
   assert.ok(html.includes('id="prefs-reading-theme"'), 'Reading paper theme segmented control must be present');
   assert.ok(html.includes('id="prefs-select-mode"'), 'Selection behavior segmented control must be present');
+  assert.ok(html.includes('id="prefs-act-expand"'), 'Codex inline-to-fullscreen expand menu item must be present');
+  assert.ok(html.includes('id="prefs-act-web-popout"'), 'Browser companion popout menu item must be present');
   assert.ok(html.includes('id="welcome-hub-panel"'), 'Unified tabbed welcome hub must be present');
   assert.ok(html.includes('id="btn-insp-export-menu"'), 'Consolidated inspector export menu must be present');
   assert.ok(html.includes('id="find-bar"'), 'Floating quick find bar must be present');
@@ -291,7 +294,7 @@ try {
   const tools = await client.listTools();
   const openTool = tools.tools.find((t) => t.name === 'open_pdf_translator');
   assert.ok(openTool, 'open_pdf_translator must be registered');
-  assert.equal(openTool._meta?.ui?.resourceUri, 'ui://zotero-pdf-translator/app-v1.7.0.html');
+  assert.equal(openTool._meta?.ui?.resourceUri, 'ui://zotero-pdf-translator/app-v1.8.0.html');
   const entrypoints = openTool._meta?.['com.google.antigravity/ui']?.entrypoints;
   assert.ok(Array.isArray(entrypoints) && entrypoints.length === 2, 'aux_pane and global entrypoints required');
   assert.ok(tools.tools.some((t) => t.name === 'zotero_pdf_search'));
@@ -305,6 +308,7 @@ try {
   assert.ok(tools.tools.some((t) => t.name === 'reader_studio_update_reference'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_studio_generate'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_open_local_path'));
+  assert.ok(tools.tools.some((t) => t.name === 'reader_open_web_companion'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_delete_history'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_close_pdf'));
   const hlToolSchema = tools.tools.find((t) => t.name === 'reader_save_highlight')?.inputSchema;
@@ -854,8 +858,95 @@ try {
   fs.rmSync(tmpExportDir, { recursive: true, force: true });
   console.log(`   OK: Generated valid ${g.slideCount}-slide PPTX (${(pptBuf.length / 1024).toFixed(1)} KB), structured MD notes & AI customPlan PPTX`);
 
+  console.log('10. Testing v1.8.0 Codex Edition (localhost Web Companion bridge, token auth, .codex-plugin manifest & TOML upsert)...');
+  const codexPluginManifest = JSON.parse(
+    fs.readFileSync(path.join(rootDir, '.codex-plugin', 'plugin.json'), 'utf8'),
+  );
+  assert.equal(codexPluginManifest.name, 'zotero-pdf-translator');
+  assert.equal(codexPluginManifest.version, '1.8.0');
+  const codexMcpManifest = JSON.parse(fs.readFileSync(path.join(rootDir, '.mcp.json'), 'utf8'));
+  assert.ok(codexMcpManifest.mcpServers?.zotero_pdf_translator, '.mcp.json must declare zotero_pdf_translator');
+
+  const webOpenRes = await client.callTool({
+    name: 'open_pdf_translator',
+    arguments: { zoteroKey: mock.itemKey, openInBrowser: true },
+  });
+  const webUrl = webOpenRes.structuredContent?.webUrl;
+  assert.ok(typeof webUrl === 'string' && webUrl.startsWith('http://127.0.0.1:'), `Expected loopback webUrl, got ${webUrl}`);
+  const parsedWebUrl = new URL(webUrl);
+  const webToken = parsedWebUrl.searchParams.get('token');
+  assert.ok(webToken && webToken.length >= 24, 'Companion URL must include strong session token');
+
+  // Unauthenticated access must be rejected with 403
+  const unauthResp = await fetch(`${parsedWebUrl.origin}/healthz`);
+  assert.equal(unauthResp.status, 403, 'Web Companion must reject requests missing session token');
+
+  // Authenticated healthz + companion shell HTML + live /api/tool dispatch
+  const healthResp = await fetch(`${parsedWebUrl.origin}/healthz?token=${encodeURIComponent(webToken)}`);
+  assert.equal(healthResp.status, 200);
+  const healthJson = await healthResp.json();
+  assert.equal(healthJson.ok, true);
+  assert.equal(healthJson.mode, 'web-bridge');
+
+  const shellResp = await fetch(webUrl);
+  assert.equal(shellResp.status, 200);
+  const shellHtml = await shellResp.text();
+  assert.ok(shellHtml.includes('codex-web-companion') && shellHtml.includes('/app.html'), 'Companion shell must host app iframe');
+
+  const bridgeToolResp = await fetch(`${parsedWebUrl.origin}/api/tool`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-ZPT-Token': webToken },
+    body: JSON.stringify({ name: 'zotero_pdf_search', arguments: { query: 'Organic Solar', onlyWithPdf: true } }),
+  });
+  assert.equal(bridgeToolResp.status, 200);
+  const bridgeToolData = await bridgeToolResp.json();
+  assert.equal(bridgeToolData.structuredContent?.items?.[0]?.key, mock.itemKey, 'Web Companion /api/tool must share live MCP server state');
+
+  // Verify surgical Codex config.toml upsert & removal preserves all unrelated user settings
+  const { upsertCodexMcpServerToml } = await import('./install-codex.mjs');
+  const { removeCodexMcpServerToml } = await import('./uninstall-codex.mjs');
+  const sampleToml = [
+    '[plugins."zotero@openai-api-curated"]',
+    'enabled = true',
+    '',
+    '[mcp_servers.node_repl]',
+    'command = "node_repl.exe"',
+    '',
+    '[model_providers.custom]',
+    'name = "keep-me"',
+    '',
+  ].join('\n');
+  const updatedToml1 = upsertCodexMcpServerToml(sampleToml, 'zotero_pdf_translator', {
+    command: 'C:/Program Files/nodejs/node.exe',
+    args: ['C:/codex/dist/mcp-server.mjs', '--data-dir=C:/codex/data'],
+    envVars: ['HTTP_PROXY', 'HTTPS_PROXY'],
+    startupTimeoutSec: 30,
+    toolTimeoutSec: 180,
+  });
+  assert.ok(updatedToml1.includes('[mcp_servers.zotero_pdf_translator]'));
+  assert.ok(updatedToml1.includes('[model_providers.custom]'));
+  assert.ok(updatedToml1.includes('name = "keep-me"'));
+  // Second upsert must be idempotent (no duplicate header!)
+  const updatedToml2 = upsertCodexMcpServerToml(updatedToml1, 'zotero_pdf_translator', {
+    command: 'C:/Program Files/nodejs/node.exe',
+    args: ['C:/codex/dist/mcp-server.mjs', '--data-dir=C:/codex/data'],
+    envVars: ['HTTP_PROXY', 'HTTPS_PROXY'],
+    startupTimeoutSec: 30,
+    toolTimeoutSec: 180,
+  });
+  assert.equal(
+    (updatedToml2.match(/\[mcp_servers\.zotero_pdf_translator\]/g) || []).length,
+    1,
+    'Upsert must remain idempotent with exactly one server block',
+  );
+  const cleanedToml = removeCodexMcpServerToml(updatedToml2, 'zotero_pdf_translator');
+  assert.equal(cleanedToml.removed, true);
+  assert.ok(!cleanedToml.text.includes('zotero_pdf_translator'));
+  assert.ok(cleanedToml.text.includes('[mcp_servers.node_repl]') && cleanedToml.text.includes('name = "keep-me"'));
+  console.log('   OK: Web Companion loopback bridge (403 guard + live /api/tool) & Codex TOML upsert/remove verified');
+
   if (runLiveTranslate) {
-    console.log('10. [Optional --live-translate] Testing improved PDF hyphenation cleaning + live translation + cache...');
+    console.log('11. [Optional --live-translate] Testing improved PDF hyphenation cleaning + live translation + cache...');
     const samplePdfText =
       'Organic solar cell de-\nvices pro-\ncessed from non-\nhalogenated solvents with p-\ntype inter-\nface and mini-\nmodule design achieve 20.8%\npower conversion efficiency.';
     const tr1 = await client.callTool({

@@ -1,0 +1,46 @@
+{
+  "name": "zotero-pdf-translator",
+  "version": "1.8.0",
+  "description": "Academic PDF select-to-translate reader, Zotero 7 library bridge, Ask-AI workflow, and multi-paper group meeting PPTX & structured notes studio for Codex Desktop and Codex CLI.",
+  "author": {
+    "name": "QiaoJL325",
+    "url": "https://github.com/QiaoJL325"
+  },
+  "homepage": "https://github.com/QiaoJL325/zotero-pdf-translator",
+  "repository": "https://github.com/QiaoJL325/zotero-pdf-translator",
+  "license": "MIT",
+  "keywords": [
+    "codex",
+    "mcp-app",
+    "zotero",
+    "pdf-reader",
+    "translation",
+    "academic",
+    "pptx",
+    "literature"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "文献划词翻译",
+    "shortDescription": "PDF 划词翻译阅读器、Zotero 联动与组会 PPT 工坊",
+    "longDescription": "在 Codex 侧栏（MCP App）或本地浏览器伴随窗口中打开学术 PDF：支持鼠标划词即译（Google / 自定义 LLM / DeepL）、直接向 AI 提问、5 色高亮与 Zotero 7 无锁读写联动，并可跨多篇文献一键生成 16:9 学术编辑风组会汇报 PPT (.pptx) 与结构化精读笔记 (.md)。",
+    "developerName": "QiaoJL325",
+    "category": "Education & Research",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/QiaoJL325/zotero-pdf-translator",
+    "composerIcon": "./assets/logo.svg",
+    "logo": "./assets/logo.svg",
+    "defaultPrompt": [
+      "打开我的 Zotero 文献库，挑一篇 PDF 开始划词翻译阅读",
+      "在 Zotero 中检索相关论文，在浏览器阅读器中打开精读",
+      "读取我多篇 PDF 的划重点与 Zotero 标注，生成一份 16:9 组会汇报 PPT 和结构化笔记"
+    ],
+    "brandColor": "#0B57D0",
+    "screenshots": []
+  }
+}

@@ -10,6 +10,8 @@ const RECEIPT_NAME = '.zotero-pdf-translator-install.json';
 const SKIP_COPY_NAMES = new Set([
   '.git',
   '.github',
+  '.codex-plugin',
+  '.mcp.json',
   'node_modules',
   'release',
   'tmp',

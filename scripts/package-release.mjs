@@ -27,6 +27,8 @@ if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
 
 const INCLUDE_ITEMS = [
   'plugin.json',
+  '.codex-plugin',
+  '.mcp.json',
   'package.json',
   'package-lock.json',
   'tsconfig.json',

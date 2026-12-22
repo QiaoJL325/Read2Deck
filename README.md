@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js >= 22.5](https://img.shields.io/badge/Node.js-%3E%3D22.5-green.svg)](https://nodejs.org/)
 
-一款面向 **Google Antigravity** 的右侧边栏学术 PDF 划词翻译与 AI 精读插件（基于官方 **MCP Apps** 协议），与 **Zotero 7** 文献库深度双向联动。
+一款面向 **Google Antigravity** 与 **OpenAI Codex（Desktop App / CLI）** 的学术 PDF 划词翻译、AI 精读与组会 PPT 制作插件（基于官方 **MCP Apps** 协议），与 **Zotero 7** 文献库深度双向联动。
 
 > 在对话右侧打开 PDF 论文，鼠标拖选任意段落即可选择 **「译 翻译」**、**「✨ 向当前对话 AI 提问」** 或 **「📎 累计引用到聊天输入框」**，并将双语高亮与精读笔记一键回写到 Zotero；更可跨多篇文献划重点一键制作 **16:9 学术组会汇报 PPT (`.pptx`)** 与 **多文献结构化精读笔记 (`.md`)**。
 
@@ -72,32 +72,39 @@ flowchart LR
 ## 快速安装
 
 ### 环境要求
-- **Google Antigravity**（桌面端或 IDE）
+- **Google Antigravity** 或 **OpenAI Codex**（Codex Desktop App / Codex CLI / IDE 扩展）
 - **Node.js `>= 22.5.0`**（使用内置 `node:sqlite`，无需编译 C++ 原生模块）
 - （可选）本地已安装 **Zotero 7**（未安装 Zotero 也可作为纯本地 PDF 划词翻译与 AI 阅读器使用）
 
-### 方式一：下载 GitHub Release 预构建包（推荐，最快）
-1. 前往 [Releases 页面](https://github.com/QiaoJL325/zotero-pdf-translator/releases) 下载最新的 `zotero-pdf-translator-v*.zip` 并解压。
-2. 在解压后的目录打开终端运行一键安装器：
+### 安装到 Google Antigravity
+1. 前往 [Releases 页面](https://github.com/QiaoJL325/zotero-pdf-translator/releases) 下载最新的 `zotero-pdf-translator-v*.zip` 并解压（或 `git clone` 本仓库）。
+2. 在目录内运行一键安装器：
    ```bash
    node scripts/install.mjs
    ```
-3. 安装脚本会自动将插件部署到 `~/.gemini/config/plugins/zotero-pdf-translator`，安装运行时依赖并自动绑定你本机的 Node.js 路径。
+3. 安装脚本会自动将插件部署到 `~/.gemini/config/plugins/zotero-pdf-translator`，安装运行时依赖并自动绑定本机 Node.js 路径。
 
-### 方式二：从源码克隆安装
-```bash
-git clone https://github.com/QiaoJL325/zotero-pdf-translator.git
-cd zotero-pdf-translator
-node scripts/install.mjs
-```
+### 安装到 OpenAI Codex（Desktop App & CLI）
+1. 在解压后的发布包目录或源码目录运行 Codex 专用一键安装器：
+   ```bash
+   node scripts/install-codex.mjs
+   ```
+   *(若你在同一台电脑上同时使用 Antigravity 和 Codex，想共享同一份高亮译文、历史与 Zotero 配置，可加参数：`node scripts/install-codex.mjs --share-antigravity-data`)*
+2. 安装器会自动完成：
+   - 部署运行目录至 `~/.codex/zotero-pdf-translator` 并绑定本机 Node.js 路径；
+   - 自动备份并向 `~/.codex/config.toml` 安全注册 `[mcp_servers.zotero_pdf_translator]`；
+   - 自动安装 Codex 技能 `~/.codex/skills/zotero-pdf-translator/SKILL.md`。
+3. 重启或新开 Codex 会话后：
+   - **Codex Desktop**：直接对 Codex 说 *“打开我的 Zotero 文献库读一篇 PDF”*，将在对话内直接渲染交互式 MCP App（可一键展开至右侧标签页或在右上角菜单弹出浏览器窗口）；
+   - **Codex CLI（终端）**：说 *“在浏览器中打开文献阅读器”*（调用 `open_pdf_translator({ openInBrowser: true })`），或直接在终端运行 `npm run web` 启动本地浏览器伴随阅读器，与 Codex CLI 共享同一份高亮笔记、Zotero 检索与组会 PPT 工具！
 
 ### 卸载
 ```bash
-# 移除插件（默认保留你的高亮笔记与设置数据）
+# Antigravity 卸载（默认保留高亮笔记与设置数据；加 --purge-data 一并删除）
 node scripts/uninstall.mjs
 
-# 如需连同持久化数据一并删除
-node scripts/uninstall.mjs --purge-data
+# Codex 卸载（自动清理 config.toml 中的本服务段与技能，默认保留数据）
+node scripts/uninstall-codex.mjs
 ```
 
 ---

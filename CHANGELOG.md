@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.8.0 (2026-12-22)
+
+- **全新原生支持 OpenAI Codex（Codex Desktop App + Codex CLI），一库双平台通用（Antigravity + Codex）**：
+  - **Codex Desktop 原生 MCP App 支持**：声明 `availableDisplayModes: ['inline', 'fullscreen']` 与内联卡片自适应高度（`sendSizeChanged`），在 Codex 对话内嵌卡片与侧栏标签页中流畅展示完整的 Gemini 极简风 PDF 划词翻译阅读器与组会 PPT 工坊；右上角偏好菜单新增条件式「展开大屏视图」与「在浏览器窗口打开」入口；
+  - **内置本地浏览器伴随阅读服务 (`src/web-bridge.ts`)**：专为 **Codex CLI 纯终端用户** 及 **双屏独立窗口阅读** 打造，严格绑定 `127.0.0.1` 随机端口 + 会话 Token 校验，与 MCP Server 共享同一实时进程与数据目录：
+    - 支持 `open_pdf_translator({ openInBrowser: true })` 直接唤起浏览器阅读器并返回本地访问地址；
+    - 支持终端独立命令 `npm run web`（`node dist/mcp-server.mjs --web`）随时启动浏览器阅读器；
+  - **Codex 插件规范与一键安装/卸载器**：
+    - 新增标准 Codex 插件清单 `.codex-plugin/plugin.json` 与 `.mcp.json`，并升级通用技能 `skills/zotero-pdf-translator/SKILL.md`；
+    - 新增 **`scripts/install-codex.mjs`**（`npm run install:codex`）与 **`scripts/uninstall-codex.mjs`**（`npm run uninstall:codex`）：自动部署至 `~/.codex/zotero-pdf-translator`，自动安装 `~/.codex/skills/zotero-pdf-translator/SKILL.md`，备份并安全幂等地写入 `~/.codex/config.toml` 的 `[mcp_servers.zotero_pdf_translator]`（绝不影响其他配置），并支持 `--share-antigravity-data` 与 Antigravity 共享高亮笔记与设置；
+  - UI 资源 URI 升级为 `ui://zotero-pdf-translator/app-v1.8.0.html` 自动穿透宿主缓存。
+
 ## v1.7.0 (2026-12-22)
 
 - **全面按 Google Gemini / Material 3 极简设计语言重构插件界面，消除视觉堆叠与冗余色块**：
