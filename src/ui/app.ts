@@ -77,7 +77,7 @@ interface OutlineEntry {
 // ---------------------------------------------------------------------------
 // MCP App SDK setup (handlers registered BEFORE connect!)
 // ---------------------------------------------------------------------------
-const app = new App({ name: '文献划词翻译', version: '1.6.0' }, {}, { autoResize: false });
+const app = new App({ name: '文献划词翻译', version: '1.7.0' }, {}, { autoResize: false });
 const pdfAssetCache = new Map<string, Uint8Array>();
 
 const HIGHLIGHT_SWATCH_HEX: Record<HighlightColor, string> = {
@@ -177,9 +177,9 @@ const menuActWebPick = $<HTMLButtonElement>('menu-act-web-pick');
 const menuPathInput = $<HTMLInputElement>('menu-path-input');
 const menuPathGo = $<HTMLButtonElement>('menu-path-go');
 const menuRefreshLocal = $<HTMLButtonElement>('menu-refresh-local');
+const openMenuTabs = $<HTMLDivElement>('open-menu-tabs');
 const openMenuLocalList = $<HTMLDivElement>('open-menu-local-list');
-const btnRecent = $<HTMLButtonElement>('btn-recent');
-const recentMenu = $<HTMLDivElement>('recent-menu');
+const openMenuRecentList = $<HTMLDivElement>('open-menu-recent-list');
 
 const docControls = $<HTMLDivElement>('doc-controls');
 const btnPrevPage = $<HTMLButtonElement>('btn-prev-page');
@@ -189,16 +189,16 @@ const pageTotal = $<HTMLSpanElement>('page-total');
 const btnZoomOut = $<HTMLButtonElement>('btn-zoom-out');
 const btnZoomFit = $<HTMLButtonElement>('btn-zoom-fit');
 const btnZoomIn = $<HTMLButtonElement>('btn-zoom-in');
-const btnReadingTheme = $<HTMLButtonElement>('btn-reading-theme');
-const readingThemeDot = $<HTMLSpanElement>('reading-theme-dot');
-const readingThemeLabel = $<HTMLSpanElement>('reading-theme-label');
 
-const btnAutoMode = $<HTMLButtonElement>('btn-auto-mode');
-const autoModeLabel = $<HTMLSpanElement>('auto-mode-label');
 const btnStudio = $<HTMLButtonElement>('btn-studio');
 const studioCountPill = $<HTMLSpanElement>('studio-count-pill');
 const btnInspector = $<HTMLButtonElement>('btn-inspector');
 const hlCountPill = $<HTMLSpanElement>('hl-count-pill');
+const btnPrefsMenu = $<HTMLButtonElement>('btn-prefs-menu');
+const prefsMenu = $<HTMLDivElement>('prefs-menu');
+const prefsSelectMode = $<HTMLDivElement>('prefs-select-mode');
+const prefsReadingTheme = $<HTMLDivElement>('prefs-reading-theme');
+const prefsActFind = $<HTMLButtonElement>('prefs-act-find');
 const btnSettings = $<HTMLButtonElement>('btn-settings');
 
 const tabsBar = $<HTMLDivElement>('tabs-bar');
@@ -207,15 +207,12 @@ const btnTabAdd = $<HTMLButtonElement>('btn-tab-add');
 const btnTabsCloseAll = $<HTMLButtonElement>('btn-tabs-close-all');
 
 const paperRibbon = $<HTMLDivElement>('paper-ribbon');
-const ribbonZoteroTag = $<HTMLButtonElement>('ribbon-zotero-tag');
 const ribbonTitle = $<HTMLSpanElement>('ribbon-title');
 const ribbonMeta = $<HTMLSpanElement>('ribbon-meta');
 const btnRibbonStaged = $<HTMLButtonElement>('btn-ribbon-staged');
-const btnRibbonStudio = $<HTMLButtonElement>('btn-ribbon-studio');
 const btnRibbonZoteroOpen = $<HTMLButtonElement>('btn-ribbon-zotero-open');
 const btnRibbonSync = $<HTMLButtonElement>('btn-ribbon-sync');
 const btnRibbonSearch = $<HTMLButtonElement>('btn-ribbon-search');
-const btnRibbonClose = $<HTMLButtonElement>('btn-ribbon-close');
 const readingProgressFill = $<HTMLDivElement>('reading-progress-fill');
 
 const drawerBackdrop = $<HTMLDivElement>('drawer-backdrop');
@@ -248,16 +245,10 @@ const btnWelcomeWebOpen = $<HTMLButtonElement>('btn-welcome-web-open');
 const btnWelcomeStudio = $<HTMLButtonElement>('btn-welcome-studio');
 const welcomePathInput = $<HTMLInputElement>('welcome-path-input');
 const btnWelcomePathOpen = $<HTMLButtonElement>('btn-welcome-path-open');
-const welcomeLocalWrap = $<HTMLDivElement>('welcome-local-wrap');
-const welcomeLocalList = $<HTMLDivElement>('welcome-local-list');
+const welcomeTabContext = $<HTMLButtonElement>('welcome-tab-context');
+const welcomeTabList = $<HTMLDivElement>('welcome-tab-list');
 const btnWelcomeRefreshLocal = $<HTMLButtonElement>('btn-welcome-refresh-local');
 const btnWelcomeSeeAll = $<HTMLButtonElement>('btn-welcome-see-all');
-const welcomeZoteroQuick = $<HTMLDivElement>('welcome-zotero-quick');
-const welcomeZoteroGrid = $<HTMLDivElement>('welcome-zotero-grid');
-const welcomeContextWrap = $<HTMLDivElement>('welcome-context-wrap');
-const welcomeContextList = $<HTMLDivElement>('welcome-context-list');
-const welcomeRecentWrap = $<HTMLDivElement>('welcome-recent-wrap');
-const welcomeRecentList = $<HTMLDivElement>('welcome-recent-list');
 const loadingView = $<HTMLDivElement>('loading-view');
 const loadingText = $<HTMLDivElement>('loading-text');
 const loadingProgressWrap = $<HTMLDivElement>('loading-progress-wrap');
@@ -269,9 +260,10 @@ const inspectorDrawer = $<HTMLElement>('inspector-drawer');
 const btnInspectorClose = $<HTMLButtonElement>('btn-inspector-close');
 const inspHlBadge = $<HTMLSpanElement>('insp-hl-badge');
 const btnSyncAllZotero = $<HTMLButtonElement>('btn-sync-all-zotero');
+const btnInspExportMenu = $<HTMLButtonElement>('btn-insp-export-menu');
+const inspExportMenu = $<HTMLDivElement>('insp-export-menu');
 const btnCopyRichNotes = $<HTMLButtonElement>('btn-copy-rich-notes');
 const btnExportMd = $<HTMLButtonElement>('btn-export-md');
-const btnInspStudio = $<HTMLButtonElement>('btn-insp-studio');
 const btnAiSummarizeNotes = $<HTMLButtonElement>('btn-ai-summarize-notes');
 const hlFilterInput = $<HTMLInputElement>('hl-filter-input');
 const hlFilterColors = $<HTMLDivElement>('hl-filter-colors');
@@ -379,13 +371,19 @@ const btnStudioCancel = $<HTMLButtonElement>('btn-studio-cancel');
 const studioSelAll = $<HTMLButtonElement>('studio-sel-all');
 const studioSelOpen = $<HTMLButtonElement>('studio-sel-open');
 const studioSelNone = $<HTMLButtonElement>('studio-sel-none');
+const studioBtnAddRef = $<HTMLButtonElement>('studio-btn-add-ref');
+const studioBtnFilter = $<HTMLButtonElement>('studio-btn-filter');
+const studioFilterDot = $<HTMLSpanElement>('studio-filter-dot');
+const studioFilterMenu = $<HTMLDivElement>('studio-filter-menu');
 const studioIncludeZotero = $<HTMLInputElement>('studio-include-zotero');
 const studioColorFilters = $<HTMLDivElement>('studio-color-filters');
+const studioRefPicker = $<HTMLDivElement>('studio-ref-picker');
+const studioRefSourceTabs = $<HTMLDivElement>('studio-ref-source-tabs');
+const studioRefPickerClose = $<HTMLButtonElement>('studio-ref-picker-close');
 const studioBtnAddZotero = $<HTMLButtonElement>('studio-btn-add-zotero');
 const studioBtnAddLocal = $<HTMLButtonElement>('studio-btn-add-local');
 const studioZoteroPicker = $<HTMLDivElement>('studio-zotero-picker');
 const studioZConfirm = $<HTMLButtonElement>('studio-z-confirm');
-const studioZClose = $<HTMLButtonElement>('studio-z-close');
 const studioZSearch = $<HTMLInputElement>('studio-z-search');
 const studioZCollection = $<HTMLSelectElement>('studio-z-collection');
 const studioZPdfOnly = $<HTMLInputElement>('studio-z-pdf-only');
@@ -393,7 +391,6 @@ const studioZStatus = $<HTMLDivElement>('studio-z-status');
 const studioZList = $<HTMLDivElement>('studio-z-list');
 const studioLocalPicker = $<HTMLDivElement>('studio-local-picker');
 const studioLocalRefresh = $<HTMLButtonElement>('studio-local-refresh');
-const studioLocalClose = $<HTMLButtonElement>('studio-local-close');
 const studioLocalNativePick = $<HTMLButtonElement>('studio-local-native-pick');
 const studioLocalWebPick = $<HTMLButtonElement>('studio-local-web-pick');
 const studioLocalUploadStatus = $<HTMLSpanElement>('studio-local-upload-status');
@@ -483,6 +480,9 @@ let localPdfs: LocalQuickPdfEntry[] = [];
 let openTabs: OpenTab[] = [];
 let pickingInFlight = false;
 let highlightedPaperCount = 0;
+let activeOpenMenuTab: 'local' | 'recent' = 'local';
+let activeWelcomeTab: 'local' | 'zotero' | 'recent' | 'context' = 'local';
+let welcomeTabUserChosen = false;
 
 // Multi-Paper Group Meeting PPT & Structured Notes Studio State
 let studioPapers: StudioPaperSummary[] = [];
@@ -498,7 +498,8 @@ let studioLlmModel = '';
 let studioTitleTouched = false;
 let studioGenerating = false;
 let studioLastResult: StudioGenerateResult | null = null;
-let studioPickerMode: 'none' | 'zotero' | 'local' = 'none';
+let studioRefPickerOpen = false;
+let studioRefSource: 'zotero' | 'local' = 'zotero';
 let studioZoteroPendingKeys = new Set<string>();
 let studioZoteroPickerItems: ZoteroItemSummary[] = [];
 let studioZoteroPickerCollections: ZoteroCollection[] = [];
@@ -639,14 +640,22 @@ function setLoadingProgress(text: string, percent?: number): void {
 function applyReadingTheme(theme: ReadingTheme): void {
   const valid: ReadingTheme = theme === 'sepia' || theme === 'dark' ? theme : 'original';
   pagesContainer.dataset.readingTheme = valid;
-  readingThemeDot.className = `theme-swatch swatch-${valid}`;
-  readingThemeLabel.textContent = valid === 'original' ? '纸白' : valid === 'sepia' ? '护眼' : '暗阅';
+  prefsReadingTheme.querySelectorAll<HTMLButtonElement>('.seg-pill').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.rtheme === valid);
+  });
 }
 
 function updateReadingProgress(): void {
   const total = Math.max(1, pages.length);
   const pct = currentDoc ? Math.min(100, Math.max(0, (currentPageNum / total) * 100)) : 0;
   readingProgressFill.style.width = `${pct.toFixed(1)}%`;
+}
+
+function closeAllDropdowns(): void {
+  openMenu.classList.add('hidden');
+  prefsMenu.classList.add('hidden');
+  inspExportMenu.classList.add('hidden');
+  studioFilterMenu.classList.add('hidden');
 }
 
 // ---------------------------------------------------------------------------
@@ -656,13 +665,12 @@ function updateTopbarAndRibbon(): void {
   const hasDoc = Boolean(currentDoc);
   docControls.classList.toggle('hidden', !hasDoc);
   paperRibbon.classList.toggle('hidden', !hasDoc);
+  prefsActFind.classList.toggle('hidden', !hasDoc);
 
-  const isAutoTrans = settings.selectActionMode === 'auto_translate';
-  btnAutoMode.classList.toggle('active', isAutoTrans);
-  autoModeLabel.textContent = isAutoTrans ? '即译' : '选单';
-  btnAutoMode.title = isAutoTrans
-    ? '当前：划词后直接翻译（点击切换为「翻译 / 问 AI / 引用」选择条）'
-    : '当前：划词后弹出「翻译 / 问 AI / 引用」选择条（点击切换为松开即译）';
+  const curSelectMode = settings.selectActionMode === 'auto_translate' ? 'auto_translate' : 'menu';
+  prefsSelectMode.querySelectorAll<HTMLButtonElement>('.seg-pill').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.selectMode === curSelectMode);
+  });
 
   applyReadingTheme(settings.readingTheme || 'original');
   updateReadingProgress();
@@ -690,15 +698,13 @@ function updateTopbarAndRibbon(): void {
     ribbonTitle.title = title;
     ribbonTitle.classList.toggle('clickable', Boolean(currentZoteroItem));
     if (currentZoteroItem) {
-      ribbonZoteroTag.classList.remove('hidden');
       const parts = [currentZoteroItem.authorShort, currentZoteroItem.year, currentZoteroItem.publication].filter(Boolean);
       ribbonMeta.textContent = parts.join(' · ');
       btnRibbonZoteroOpen.classList.remove('hidden');
       btnRibbonSync.classList.remove('hidden');
       const unsynced = highlights.filter((h) => !h.syncedToZotero).length;
-      btnRibbonSync.textContent = unsynced > 0 ? `↑ 同步 (${unsynced})` : '↑ 同步';
+      btnRibbonSync.textContent = unsynced > 0 ? `同步 Zotero (${unsynced})` : '同步 Zotero';
     } else {
-      ribbonZoteroTag.classList.add('hidden');
       ribbonMeta.textContent = formatFileSize(currentDoc.totalBytes);
       btnRibbonZoteroOpen.classList.add('hidden');
       btnRibbonSync.classList.add('hidden');
@@ -714,7 +720,7 @@ function updateTopbarAndRibbon(): void {
   const unsyncedCount = highlights.filter((h) => !h.syncedToZotero).length;
   btnSyncAllZotero.classList.toggle('mini-btn-muted', !currentZoteroItem || highlights.length === 0);
   btnSyncAllZotero.textContent =
-    currentZoteroItem && unsyncedCount > 0 ? `↑ 同步 Zotero (${unsyncedCount})` : '↑ 同步 Zotero';
+    currentZoteroItem && unsyncedCount > 0 ? `同步 Zotero (${unsyncedCount})` : '同步 Zotero';
   btnSyncAllZotero.title = !currentZoteroItem
     ? '当前 PDF 未关联到本地 Zotero 条目（点击查看说明）'
     : highlights.length === 0
@@ -739,13 +745,6 @@ function renderTabs(): void {
     btn.className = `doc-tab${isActive ? ' active' : ''}`;
     btn.title = tab.title;
 
-    if (tab.isZotero) {
-      const z = document.createElement('span');
-      z.className = 'z-badge z-badge-sm';
-      z.textContent = 'Z';
-      btn.appendChild(z);
-    }
-
     const name = document.createElement('span');
     name.className = 'doc-tab-name';
     name.textContent = tab.title;
@@ -753,7 +752,7 @@ function renderTabs(): void {
 
     if (tab.highlightCount > 0) {
       const cnt = document.createElement('span');
-      cnt.className = 'tab-badge';
+      cnt.className = 'doc-tab-count';
       cnt.textContent = String(tab.highlightCount);
       btn.appendChild(cnt);
     }
@@ -874,6 +873,7 @@ async function refreshContextAndLocalDocs(quiet = true): Promise<void> {
     zoteroStatus = ctxData.zoteroStatus || zoteroStatus;
     updateTopbarAndRibbon();
     renderOpenMenuLocalList();
+    renderOpenMenuRecentList();
     if (!currentDoc) renderWelcomeLists();
     if (!quiet) showToast(`已扫描桌面与下载文件夹，发现 ${localPdfs.length} 篇 PDF`);
   } catch (err) {
@@ -881,23 +881,37 @@ async function refreshContextAndLocalDocs(quiet = true): Promise<void> {
   }
 }
 
+function switchOpenMenuTab(tab: 'local' | 'recent'): void {
+  activeOpenMenuTab = tab;
+  openMenuTabs.querySelectorAll<HTMLButtonElement>('.menu-tab').forEach((b) => {
+    b.classList.toggle('active', b.dataset.openTab === tab);
+  });
+  openMenuLocalList.classList.toggle('hidden', tab !== 'local');
+  openMenuRecentList.classList.toggle('hidden', tab !== 'recent');
+  menuRefreshLocal.classList.toggle('hidden', tab !== 'local');
+  if (tab === 'local') renderOpenMenuLocalList();
+  else renderOpenMenuRecentList();
+}
+
 function renderOpenMenuLocalList(): void {
   openMenuLocalList.innerHTML = '';
   if (localPdfs.length === 0) {
-    openMenuLocalList.innerHTML = '<div class="empty-state" style="padding:12px 8px">桌面或下载文件夹中暂无 PDF 文件</div>';
+    openMenuLocalList.innerHTML = '<div class="empty-state" style="padding:14px 8px">桌面或下载文件夹中暂无 PDF 文件</div>';
     return;
   }
   for (const item of localPdfs.slice(0, 10)) {
     const btn = document.createElement('button');
     btn.className = 'dropdown-item';
     btn.type = 'button';
-    const isDesktop = item.folderLabel === '桌面';
+    const subParts = [
+      item.folderLabel,
+      formatFileSize(item.size),
+      formatRelativeTime(item.mtimeMs),
+      item.highlightCount ? `${item.highlightCount} 条高亮` : null,
+    ].filter(Boolean);
     btn.innerHTML = `
       <span class="dropdown-item-title">${escapeHtml(item.fileName)}</span>
-      <span class="dropdown-item-sub">
-        <span class="folder-tag${isDesktop ? '' : ' folder-tag-dl'}">${escapeHtml(item.folderLabel)}</span>
-        <span>${formatFileSize(item.size)} · ${formatRelativeTime(item.mtimeMs)}${item.highlightCount ? ` · ${item.highlightCount} 高亮` : ''}</span>
-      </span>
+      <span class="dropdown-item-sub">${escapeHtml(subParts.join(' · '))}</span>
     `;
     btn.addEventListener('click', () => {
       openMenu.classList.add('hidden');
@@ -907,139 +921,58 @@ function renderOpenMenuLocalList(): void {
   }
 }
 
-async function removeRecentEntry(targetPath: string): Promise<void> {
-  try {
-    const res = await callToolJson<{ recentFiles: RecentPdfEntry[] }>('reader_remove_recent', {
-      path: targetPath,
-    });
-    recentFiles = res.recentFiles || [];
-    renderRecentDropdown();
-    if (!currentDoc) renderWelcomeLists();
-  } catch {
-    // ignore
-  }
-}
-
-function renderWelcomeLists(): void {
-  // Desktop & Downloads quick PDFs
-  welcomeLocalWrap.classList.toggle('hidden', localPdfs.length === 0);
-  welcomeLocalList.innerHTML = '';
-  for (const f of localPdfs.slice(0, 8)) {
-    const card = document.createElement('button');
-    card.className = 'welcome-card';
-    card.type = 'button';
-    const isDesktop = f.folderLabel === '桌面';
-    card.title = f.path;
-    card.innerHTML = `
-      <div class="welcome-card-title">${escapeHtml(f.fileName)}</div>
-      <div class="welcome-card-meta">
-        <span class="folder-tag${isDesktop ? '' : ' folder-tag-dl'}">${escapeHtml(f.folderLabel)}</span>
-        <span>${formatFileSize(f.size)} · ${formatRelativeTime(f.mtimeMs)}${f.highlightCount ? ` · ${f.highlightCount} 高亮` : ''}</span>
-      </div>
-    `;
-    card.addEventListener('click', () => void openPdf({ path: f.path }));
-    welcomeLocalList.appendChild(card);
-  }
-
-  // Zotero quick PDFs
-  const pdfItems = zoteroItems.filter((i) => i.hasPdf).slice(0, 8);
-  welcomeZoteroQuick.classList.toggle('hidden', pdfItems.length === 0);
-  welcomeZoteroGrid.innerHTML = '';
-  for (const it of pdfItems) {
-    const card = document.createElement('button');
-    card.className = 'welcome-card';
-    card.type = 'button';
-    card.innerHTML = `
-      <div class="welcome-card-title">${escapeHtml(it.title)}</div>
-      <div class="welcome-card-meta">${escapeHtml([it.authorShort, it.year, it.publication].filter(Boolean).join(' · ') || it.pdfAttachment?.fileName || '')}</div>
-    `;
-    card.addEventListener('click', () => void openPdf({ zoteroKey: it.key }));
-    welcomeZoteroGrid.appendChild(card);
-  }
-
-  // Context PDFs
-  welcomeContextWrap.classList.toggle('hidden', contextPdfs.length === 0);
-  welcomeContextList.innerHTML = '';
-  for (const c of contextPdfs.slice(0, 6)) {
-    const card = document.createElement('button');
-    card.className = 'welcome-card';
-    card.type = 'button';
-    card.innerHTML = `
-      <div class="welcome-card-title">${escapeHtml(c.fileName)}</div>
-      <div class="welcome-card-meta">${escapeHtml(c.sourceLabel)}${c.highlightCount ? ` · ${c.highlightCount} 条译文` : ''}</div>
-    `;
-    card.addEventListener('click', () => void openPdf({ path: c.path }));
-    welcomeContextList.appendChild(card);
-  }
-
-  // Recent PDFs
-  welcomeRecentWrap.classList.toggle('hidden', recentFiles.length === 0);
-  welcomeRecentList.innerHTML = '';
-  for (const r of recentFiles.slice(0, 6)) {
-    const card = document.createElement('div');
-    card.className = 'welcome-card';
-    card.role = 'button';
-    card.tabIndex = 0;
-    card.innerHTML = `
-      <div class="welcome-card-title">${escapeHtml(r.zoteroTitle || r.fileName)}</div>
-      <div class="welcome-card-meta">第 ${r.lastPage || 1} 页${r.highlightCount ? ` · ${r.highlightCount} 条高亮` : ''}${r.zoteroItemKey ? ' · Zotero' : ''}</div>
-      <button class="welcome-card-del" type="button" title="从最近阅读移除">✕</button>
-    `;
-    card.querySelector('.welcome-card-del')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      void removeRecentEntry(r.path);
-    });
-    card.addEventListener('click', () => void openPdf({ path: r.path }));
-    card.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        void openPdf({ path: r.path });
-      }
-    });
-    welcomeRecentList.appendChild(card);
-  }
-}
-
-function renderRecentDropdown(): void {
-  recentMenu.innerHTML = '';
+function renderOpenMenuRecentList(): void {
+  openMenuRecentList.innerHTML = '';
   let any = false;
 
   if (contextPdfs.length > 0) {
     any = true;
     const h = document.createElement('div');
     h.className = 'dropdown-section-title';
-    h.textContent = '本轮对话 PDF';
-    recentMenu.appendChild(h);
+    h.textContent = '本轮对话';
+    openMenuRecentList.appendChild(h);
     for (const c of contextPdfs.slice(0, 6)) {
       const btn = document.createElement('button');
       btn.className = 'dropdown-item';
+      btn.type = 'button';
       btn.innerHTML = `<span class="dropdown-item-title">${escapeHtml(c.fileName)}</span><span class="dropdown-item-sub">${escapeHtml(c.sourceLabel)}</span>`;
       btn.addEventListener('click', () => {
-        recentMenu.classList.add('hidden');
+        openMenu.classList.add('hidden');
         void openPdf({ path: c.path });
       });
-      recentMenu.appendChild(btn);
+      openMenuRecentList.appendChild(btn);
     }
   }
 
   if (recentFiles.length > 0) {
     any = true;
-    const h = document.createElement('div');
-    h.className = 'dropdown-section-title';
-    h.textContent = '最近阅读';
-    recentMenu.appendChild(h);
+    if (contextPdfs.length > 0) {
+      const h = document.createElement('div');
+      h.className = 'dropdown-section-title';
+      h.textContent = '最近阅读';
+      openMenuRecentList.appendChild(h);
+    }
     for (const r of recentFiles.slice(0, 10)) {
       const row = document.createElement('div');
       row.className = 'dropdown-item-with-del';
       const btn = document.createElement('button');
       btn.className = 'dropdown-item';
-      btn.innerHTML = `<span class="dropdown-item-title">${escapeHtml(r.zoteroTitle || r.fileName)}</span><span class="dropdown-item-sub">P.${r.lastPage || 1}${r.highlightCount ? ` · ${r.highlightCount} 高亮` : ''}${r.zoteroItemKey ? ' · Zotero' : ''}</span>`;
+      btn.type = 'button';
+      const meta = [
+        `第 ${r.lastPage || 1} 页`,
+        r.highlightCount ? `${r.highlightCount} 条高亮` : null,
+        r.zoteroItemKey ? 'Zotero' : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      btn.innerHTML = `<span class="dropdown-item-title">${escapeHtml(r.zoteroTitle || r.fileName)}</span><span class="dropdown-item-sub">${escapeHtml(meta)}</span>`;
       btn.addEventListener('click', () => {
-        recentMenu.classList.add('hidden');
+        openMenu.classList.add('hidden');
         void openPdf({ path: r.path });
       });
       const del = document.createElement('button');
       del.className = 'icon-btn dropdown-del-btn';
+      del.type = 'button';
       del.title = '移除记录';
       del.textContent = '✕';
       del.addEventListener('click', (e) => {
@@ -1047,12 +980,176 @@ function renderRecentDropdown(): void {
         void removeRecentEntry(r.path);
       });
       row.append(btn, del);
-      recentMenu.appendChild(row);
+      openMenuRecentList.appendChild(row);
     }
   }
 
   if (!any) {
-    recentMenu.innerHTML = '<div class="empty-state">暂无最近打开的 PDF</div>';
+    openMenuRecentList.innerHTML = '<div class="empty-state" style="padding:14px 8px">暂无最近打开的 PDF</div>';
+  }
+}
+
+async function removeRecentEntry(targetPath: string): Promise<void> {
+  try {
+    const res = await callToolJson<{ recentFiles: RecentPdfEntry[] }>('reader_remove_recent', {
+      path: targetPath,
+    });
+    recentFiles = res.recentFiles || [];
+    renderOpenMenuRecentList();
+    if (!currentDoc) renderWelcomeLists();
+  } catch {
+    // ignore
+  }
+}
+
+function switchWelcomeTab(tab: 'local' | 'zotero' | 'recent' | 'context', userInitiated = false): void {
+  if (userInitiated) welcomeTabUserChosen = true;
+  activeWelcomeTab = tab;
+  renderWelcomeLists();
+}
+
+function renderWelcomeLists(): void {
+  const zoteroPdfItems = zoteroItems.filter((i) => i.hasPdf).slice(0, 8);
+  welcomeTabContext.classList.toggle('hidden', contextPdfs.length === 0);
+
+  if (!welcomeTabUserChosen) {
+    if (localPdfs.length > 0) activeWelcomeTab = 'local';
+    else if (zoteroPdfItems.length > 0) activeWelcomeTab = 'zotero';
+    else if (recentFiles.length > 0) activeWelcomeTab = 'recent';
+    else if (contextPdfs.length > 0) activeWelcomeTab = 'context';
+  } else if (activeWelcomeTab === 'context' && contextPdfs.length === 0) {
+    activeWelcomeTab = 'local';
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('#welcome-hub-panel [data-welcome-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.welcomeTab === activeWelcomeTab);
+  });
+  btnWelcomeRefreshLocal.classList.toggle('hidden', activeWelcomeTab !== 'local');
+  btnWelcomeSeeAll.classList.toggle('hidden', activeWelcomeTab !== 'zotero');
+
+  welcomeTabList.innerHTML = '';
+
+  if (activeWelcomeTab === 'local') {
+    if (localPdfs.length === 0) {
+      welcomeTabList.innerHTML = '<div class="empty-state">桌面与下载文件夹暂无 PDF，可点击上方输入框左侧「+」导入或直接拖入。</div>';
+      return;
+    }
+    for (const f of localPdfs.slice(0, 8)) {
+      const row = document.createElement('div');
+      row.className = 'welcome-row';
+      row.role = 'button';
+      row.tabIndex = 0;
+      row.title = f.path;
+      const meta = [
+        f.folderLabel,
+        formatFileSize(f.size),
+        formatRelativeTime(f.mtimeMs),
+        f.highlightCount ? `${f.highlightCount} 条高亮` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      row.innerHTML = `
+        <div class="welcome-row-main">
+          <div class="welcome-row-title">${escapeHtml(f.fileName)}</div>
+          <div class="welcome-row-meta">${escapeHtml(meta)}</div>
+        </div>
+      `;
+      row.addEventListener('click', () => void openPdf({ path: f.path }));
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          void openPdf({ path: f.path });
+        }
+      });
+      welcomeTabList.appendChild(row);
+    }
+    return;
+  }
+
+  if (activeWelcomeTab === 'zotero') {
+    if (zoteroPdfItems.length === 0) {
+      welcomeTabList.innerHTML = '<div class="empty-state">暂无带本地 PDF 的 Zotero 文献，点击「查看全部 →」浏览完整文献库。</div>';
+      return;
+    }
+    for (const it of zoteroPdfItems) {
+      const row = document.createElement('div');
+      row.className = 'welcome-row';
+      row.role = 'button';
+      row.tabIndex = 0;
+      const meta = [it.authorShort, it.year, it.publication].filter(Boolean).join(' · ') || it.pdfAttachment?.fileName || '';
+      row.innerHTML = `
+        <div class="welcome-row-main">
+          <div class="welcome-row-title">${escapeHtml(it.title)}</div>
+          <div class="welcome-row-meta">${escapeHtml(meta)}</div>
+        </div>
+      `;
+      row.addEventListener('click', () => void openPdf({ zoteroKey: it.key }));
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          void openPdf({ zoteroKey: it.key });
+        }
+      });
+      welcomeTabList.appendChild(row);
+    }
+    return;
+  }
+
+  if (activeWelcomeTab === 'context') {
+    for (const c of contextPdfs.slice(0, 8)) {
+      const row = document.createElement('div');
+      row.className = 'welcome-row';
+      row.role = 'button';
+      row.tabIndex = 0;
+      const meta = [c.sourceLabel, c.highlightCount ? `${c.highlightCount} 条译文` : null].filter(Boolean).join(' · ');
+      row.innerHTML = `
+        <div class="welcome-row-main">
+          <div class="welcome-row-title">${escapeHtml(c.fileName)}</div>
+          <div class="welcome-row-meta">${escapeHtml(meta)}</div>
+        </div>
+      `;
+      row.addEventListener('click', () => void openPdf({ path: c.path }));
+      welcomeTabList.appendChild(row);
+    }
+    return;
+  }
+
+  // Recent tab
+  if (recentFiles.length === 0) {
+    welcomeTabList.innerHTML = '<div class="empty-state">暂无最近阅读记录。</div>';
+    return;
+  }
+  for (const r of recentFiles.slice(0, 8)) {
+    const row = document.createElement('div');
+    row.className = 'welcome-row';
+    row.role = 'button';
+    row.tabIndex = 0;
+    const meta = [
+      `第 ${r.lastPage || 1} 页`,
+      r.highlightCount ? `${r.highlightCount} 条高亮` : null,
+      r.zoteroItemKey ? 'Zotero' : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    row.innerHTML = `
+      <div class="welcome-row-main">
+        <div class="welcome-row-title">${escapeHtml(r.zoteroTitle || r.fileName)}</div>
+        <div class="welcome-row-meta">${escapeHtml(meta)}</div>
+      </div>
+      <button class="welcome-row-del" type="button" title="从最近阅读移除">✕</button>
+    `;
+    row.querySelector('.welcome-row-del')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void removeRecentEntry(r.path);
+    });
+    row.addEventListener('click', () => void openPdf({ path: r.path }));
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        void openPdf({ path: r.path });
+      }
+    });
+    welcomeTabList.appendChild(row);
   }
 }
 
@@ -1110,7 +1207,7 @@ function renderZoteroDrawer(): void {
 
   const allBtn = document.createElement('button');
   allBtn.className = `col-item${selectedCollectionKey === null ? ' active' : ''}`;
-  allBtn.innerHTML = `<span class="col-item-name">📚 全部文献</span><span class="col-item-count">${zoteroStatus.totalItems} (${zoteroStatus.totalPdfs} PDF)</span>`;
+  allBtn.innerHTML = `<span class="col-item-name">全部文献</span><span class="col-item-count">${zoteroStatus.totalItems} (${zoteroStatus.totalPdfs} PDF)</span>`;
   allBtn.addEventListener('click', () => {
     selectedCollectionKey = null;
     void refreshZoteroLibrary();
@@ -1130,8 +1227,8 @@ function renderZoteroDrawer(): void {
     for (const c of children) {
       const btn = document.createElement('button');
       btn.className = `col-item${selectedCollectionKey === c.key ? ' active' : ''}`;
-      btn.style.paddingLeft = `${8 + depth * 14}px`;
-      btn.innerHTML = `<span class="col-item-name">${depth > 0 ? '└ ' : '📁 '}${escapeHtml(c.name)}</span><span class="col-item-count">${c.itemCount}/${c.pdfCount}</span>`;
+      btn.style.paddingLeft = `${10 + depth * 14}px`;
+      btn.innerHTML = `<span class="col-item-name">${depth > 0 ? '└ ' : ''}${escapeHtml(c.name)}</span><span class="col-item-count">${c.itemCount}/${c.pdfCount}</span>`;
       btn.addEventListener('click', () => {
         selectedCollectionKey = selectedCollectionKey === c.key ? null : c.key;
         void refreshZoteroLibrary();
@@ -1179,14 +1276,18 @@ function renderZoteroDrawer(): void {
     const isCurrent = currentZoteroItem?.key === item.key;
     const card = document.createElement('div');
     card.className = `z-item-card${isCurrent ? ' active' : ''}`;
-    const metaParts = [item.authorShort, item.year, item.publication].filter(Boolean).join(' · ');
+    const metaLine = [
+      item.authorShort,
+      item.year,
+      item.publication,
+      item.hasPdf ? 'PDF' : '仅元数据',
+      item.noteCount > 0 ? `${item.noteCount} 笔记` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
     card.innerHTML = `
       <div class="z-item-title">${escapeHtml(item.title)}</div>
-      <div class="z-item-meta">
-        ${item.hasPdf ? '<span class="badge-pdf">PDF</span>' : '<span class="badge-nopdf">无 PDF</span>'}
-        ${item.noteCount > 0 ? `<span class="badge-notes">笔记 ${item.noteCount}</span>` : ''}
-        <span>${escapeHtml(metaParts || item.key)}</span>
-      </div>
+      <div class="z-item-meta">${escapeHtml(metaLine || item.key)}</div>
     `;
     card.addEventListener('click', async () => {
       if (item.hasPdf) {
@@ -2865,22 +2966,25 @@ function renderHighlightsTab(): void {
     for (const h of sorted) {
       const card = document.createElement('div');
       card.className = 'hl-card';
-      card.dataset.color = h.color;
+      const dotHex = HIGHLIGHT_SWATCH_HEX[h.color] || '#eab308';
 
       card.innerHTML = `
         <div class="hl-card-head">
-          <span class="hl-card-page" title="点击跳转到 PDF 第 ${h.pageNum} 页">P.${h.pageNum}</span>
-          <span>${escapeHtml(engineDisplayName(h.engine))} ${h.syncedToZotero ? '<span class="synced-tag">✓ 已同步</span>' : ''}</span>
+          <span class="hl-card-head-left">
+            <span class="hl-dot" style="background:${dotHex}"></span>
+            <span class="hl-card-page" title="点击跳转到 PDF 第 ${h.pageNum} 页">P.${h.pageNum}</span>
+          </span>
+          <span class="hl-card-meta">${escapeHtml(engineDisplayName(h.engine))}${h.syncedToZotero ? ' · <span class="synced-tag">已同步</span>' : ''}</span>
         </div>
         <div class="hl-card-orig">${escapeHtml(h.cleanedText || h.originalText)}</div>
-        ${h.translatedText ? `<div class="hl-card-trans">${escapeHtml(h.translatedText)}</div>` : '<div class="hl-card-trans" style="color:var(--text-tertiary);font-size:11.5px">（纯高亮标记 · 点击「编辑」可补充翻译或批注）</div>'}
+        ${h.translatedText ? `<div class="hl-card-trans">${escapeHtml(h.translatedText)}</div>` : '<div class="hl-card-trans" style="color:var(--text-tertiary);font-size:12px">纯高亮标记 · 点击「编辑」可补充译文或批注</div>'}
         ${h.comment ? `<div class="hl-card-comment">批注：${escapeHtml(h.comment)}</div>` : ''}
         <div class="hl-card-actions">
           <button class="mini-btn act-jump">定位</button>
           <button class="mini-btn act-edit">编辑</button>
           <button class="mini-btn act-copy">复制</button>
-          ${currentZoteroItem ? `<button class="mini-btn act-zotero">${h.syncedToZotero ? '重同步' : '↑ Zotero'}</button>` : ''}
-          <button class="mini-btn mini-btn-ai act-ai">✨ 问 AI</button>
+          ${currentZoteroItem ? `<button class="mini-btn act-zotero">${h.syncedToZotero ? '重同步' : '存 Zotero'}</button>` : ''}
+          <button class="mini-btn mini-btn-accent act-ai">✦ 问 AI</button>
           <button class="mini-btn mini-btn-danger act-del" style="margin-left:auto">删除</button>
         </div>
       `;
@@ -2939,8 +3043,8 @@ function renderHighlightsTab(): void {
       const headRow = document.createElement('div');
       headRow.className = 'hist-head-row';
       headRow.innerHTML = `
-        <span class="section-mini-head" style="margin:0">划词翻译历史（${filteredHist.length}）</span>
-        <button type="button" class="hist-clear-btn" title="清空全部划词历史">🗑 清空历史</button>
+        <span class="section-mini-head" style="margin:0">划词翻译历史 (${filteredHist.length})</span>
+        <button type="button" class="hist-clear-btn" title="清空全部划词历史">清空历史</button>
       `;
       headRow.querySelector('.hist-clear-btn')?.addEventListener('click', () => {
         void clearAllHistory();
@@ -2951,12 +3055,14 @@ function renderHighlightsTab(): void {
         const isCurrentDocItem = !item.docId || !currentDoc || item.docId === currentDoc.docId;
         const card = document.createElement('div');
         card.className = 'hl-card';
-        card.style.borderLeftColor = 'var(--border-secondary)';
         card.innerHTML = `
           <div class="hl-card-head">
-            <span class="hl-card-page" title="${isCurrentDocItem ? `跳转到第 ${item.pageNum} 页` : '打开对应文献并跳转'}">P.${item.pageNum}</span>
-            ${!isCurrentDocItem && item.fileName ? `<span class="hist-doc-tag" title="${escapeHtml(item.fileName)}">${escapeHtml(item.fileName)}</span>` : ''}
-            <span>${escapeHtml(engineDisplayName(item.engine))} · ${formatRelativeTime(item.timestamp)}</span>
+            <span class="hl-card-head-left">
+              <span class="hl-dot" style="background:var(--border-secondary)"></span>
+              <span class="hl-card-page" title="${isCurrentDocItem ? `跳转到第 ${item.pageNum} 页` : '打开对应文献并跳转'}">P.${item.pageNum}</span>
+              ${!isCurrentDocItem && item.fileName ? `<span class="hist-doc-tag" title="${escapeHtml(item.fileName)}">${escapeHtml(item.fileName)}</span>` : ''}
+            </span>
+            <span class="hl-card-meta">${escapeHtml(engineDisplayName(item.engine))} · ${formatRelativeTime(item.timestamp)}</span>
           </div>
           <div class="hl-card-orig">${escapeHtml(item.cleanedText)}</div>
           <div class="hl-card-trans">${escapeHtml(item.translatedText)}</div>
@@ -2964,7 +3070,7 @@ function renderHighlightsTab(): void {
             <button class="mini-btn act-hist-jump">定位</button>
             ${isCurrentDocItem && currentDoc ? '<button class="mini-btn act-hist-hl" title="保存为 PDF 高亮笔记">高亮保存</button>' : ''}
             <button class="mini-btn act-hist-copy">复制</button>
-            <button class="mini-btn mini-btn-ai act-hist-ai">✨ 问 AI</button>
+            <button class="mini-btn mini-btn-accent act-hist-ai">✦ 问 AI</button>
             <button class="mini-btn mini-btn-danger act-hist-del" style="margin-left:auto" title="删除此条划词历史">删除</button>
           </div>
         `;
@@ -3014,7 +3120,7 @@ function renderZoteroDetailTab(): void {
     zoteroDetailBody.innerHTML = `
       <div class="empty-state">
         当前打开的 PDF 未匹配到本地 Zotero 文献条目。<br/><br/>
-        <button id="btn-detail-open-zotero" class="btn btn-zotero">从 Zotero 文献库挑选论文</button>
+        <button id="btn-detail-open-zotero" class="btn btn-tonal">从 Zotero 文献库挑选论文</button>
       </div>
     `;
     $('btn-detail-open-zotero')?.addEventListener('click', () => toggleZoteroDrawer(true));
@@ -3140,11 +3246,13 @@ function renderZoteroDetailTab(): void {
     for (const ann of it.annotations) {
       const card = document.createElement('div');
       card.className = 'z-note-card';
-      card.style.borderLeft = `4px solid ${ann.color || '#ffd400'}`;
       card.innerHTML = `
         <div class="hl-card-head">
-          <span class="hl-card-page">P.${ann.pageIndex + 1}</span>
-          <span>Zotero 标注</span>
+          <span class="hl-card-head-left">
+            <span class="hl-dot" style="background:${ann.color || '#eab308'}"></span>
+            <span class="hl-card-page">P.${ann.pageIndex + 1}</span>
+          </span>
+          <span>Zotero 原生标注</span>
         </div>
         ${ann.text ? `<div class="hl-card-orig">${escapeHtml(ann.text)}</div>` : ''}
         ${ann.comment ? `<div class="hl-card-trans">${escapeHtml(ann.comment)}</div>` : ''}
@@ -3218,19 +3326,37 @@ function updateStudioZConfirmBtn(): void {
   studioZConfirm.disabled = n === 0;
 }
 
-function setStudioPickerMode(mode: 'none' | 'zotero' | 'local'): void {
-  studioPickerMode = studioPickerMode === mode ? 'none' : mode;
-  studioZoteroPicker.classList.toggle('hidden', studioPickerMode !== 'zotero');
-  studioLocalPicker.classList.toggle('hidden', studioPickerMode !== 'local');
-  studioBtnAddZotero.classList.toggle('active', studioPickerMode === 'zotero');
-  studioBtnAddLocal.classList.toggle('active', studioPickerMode === 'local');
+function updateStudioFilterDot(): void {
+  const hasCustomFilter = studioActiveColors.size < 5 || !studioIncludeZotero.checked;
+  studioFilterDot.classList.toggle('hidden', !hasCustomFilter);
+}
 
-  if (studioPickerMode === 'zotero') {
+function setStudioRefPickerOpen(open: boolean): void {
+  studioRefPickerOpen = open;
+  studioRefPicker.classList.toggle('hidden', !open);
+  studioBtnAddRef.classList.toggle('active', open);
+  if (open) {
+    setStudioRefSource(studioRefSource);
+  }
+}
+
+function setStudioRefSource(source: 'zotero' | 'local'): void {
+  studioRefSource = source;
+  studioRefSourceTabs.querySelectorAll<HTMLButtonElement>('.seg-pill').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.refSource === source);
+  });
+  studioZoteroPicker.classList.toggle('hidden', source !== 'zotero');
+  studioLocalPicker.classList.toggle('hidden', source !== 'local');
+  studioZConfirm.classList.toggle('hidden', source !== 'zotero');
+  studioLocalRefresh.classList.toggle('hidden', source !== 'local');
+
+  if (!studioRefPickerOpen) return;
+  if (source === 'zotero') {
     studioZoteroPendingKeys.clear();
     updateStudioZConfirmBtn();
     void refreshStudioZoteroPicker();
     window.requestAnimationFrame(() => studioZSearch.focus());
-  } else if (studioPickerMode === 'local') {
+  } else {
     renderStudioLocalPickerList();
     void refreshStudioLocalQuickList(true);
   }
@@ -3273,7 +3399,7 @@ async function refreshStudioZoteroPicker(): Promise<void> {
       studioZCollection.value = prevCol;
     }
 
-    studioZStatus.textContent = `共匹配 ${res.totalMatched} 篇 Zotero 文献（勾选后点右上角「添加已选」，或直接点行尾「+ 添加」）`;
+    studioZStatus.textContent = `共 ${res.totalMatched} 篇文献 · 勾选批量加入或点击「+ 添加」`;
     renderStudioZoteroPickerList();
   } catch (err) {
     studioZStatus.textContent = `读取失败：${err instanceof Error ? err.message : String(err)}`;
@@ -3295,20 +3421,24 @@ function renderStudioZoteroPickerList(): void {
     const isChecked = studioZoteroPendingKeys.has(item.key);
     const row = document.createElement('div');
     row.className = `studio-ref-row${already ? ' is-added' : ''}`;
-    const meta = [item.authorShort || '未知作者', item.year || 'n.d.', item.publication].filter(Boolean).join(' · ');
+    const meta = [
+      item.authorShort || '未知作者',
+      item.year || 'n.d.',
+      item.publication,
+      item.hasPdf ? 'PDF' : '仅元数据',
+      item.annotationCount > 0 ? `${item.annotationCount} 条标注` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
     row.innerHTML = `
       <input type="checkbox" class="studio-z-cb" ${already ? 'disabled checked' : isChecked ? 'checked' : ''} />
       <div class="studio-ref-row-info" title="${escapeHtml(item.title)}">
         <div class="studio-ref-row-title">${escapeHtml(item.title)}</div>
-        <div class="studio-ref-row-meta">
-          <span>${escapeHtml(meta)}</span>
-          ${item.hasPdf ? '<span class="studio-ref-tag studio-ref-tag-ok">PDF</span>' : '<span class="folder-tag">仅元数据/摘要</span>'}
-          ${item.annotationCount > 0 ? `<span class="folder-tag folder-tag-dl">${item.annotationCount} 条标注</span>` : ''}
-        </div>
+        <div class="studio-ref-row-meta">${escapeHtml(meta)}</div>
       </div>
       ${
         already
-          ? '<span class="folder-tag">已在列表</span>'
+          ? '<span class="studio-ref-added-text">已在列表</span>'
           : '<button type="button" class="mini-btn mini-btn-accent act-quick-add">+ 添加</button>'
       }
     `;
@@ -3361,18 +3491,15 @@ function renderStudioLocalPickerList(): void {
     const already = isAlreadyInStudio({ path: item.path });
     const row = document.createElement('div');
     row.className = `studio-ref-row${already ? ' is-added' : ''}`;
+    const meta = [item.folderLabel, formatFileSize(item.size), formatRelativeTime(item.mtimeMs)].join(' · ');
     row.innerHTML = `
       <div class="studio-ref-row-info" title="${escapeHtml(item.path)}">
         <div class="studio-ref-row-title">${escapeHtml(item.fileName)}</div>
-        <div class="studio-ref-row-meta">
-          <span class="folder-tag${item.folderLabel === '下载' ? ' folder-tag-dl' : ''}">${escapeHtml(item.folderLabel)}</span>
-          <span>${formatFileSize(item.size)}</span>
-          <span>${formatRelativeTime(item.mtimeMs)}</span>
-        </div>
+        <div class="studio-ref-row-meta">${escapeHtml(meta)}</div>
       </div>
       ${
         already
-          ? '<span class="folder-tag">已在列表</span>'
+          ? '<span class="studio-ref-added-text">已在列表</span>'
           : '<button type="button" class="mini-btn mini-btn-accent act-add-local-one">+ 添加</button>'
       }
     `;
@@ -3416,8 +3543,8 @@ async function addReferencesToStudio(params: {
     }
 
     renderStudioPapersList();
-    if (studioPickerMode === 'zotero') renderStudioZoteroPickerList();
-    if (studioPickerMode === 'local') renderStudioLocalPickerList();
+    if (studioRefPickerOpen && studioRefSource === 'zotero') renderStudioZoteroPickerList();
+    if (studioRefPickerOpen && studioRefSource === 'local') renderStudioLocalPickerList();
 
     if (res.newlyAddedCount > 0) {
       showToast(`已添加 ${res.newlyAddedCount} 篇参考文献到组会 PPT 工坊！`, 3000);
@@ -3459,8 +3586,8 @@ async function removeStudioReferencePaper(paper: StudioPaperSummary): Promise<vo
       studioExpandedDocIds.delete(paper.docId);
     }
     renderStudioPapersList();
-    if (studioPickerMode === 'zotero') renderStudioZoteroPickerList();
-    if (studioPickerMode === 'local') renderStudioLocalPickerList();
+    if (studioRefPickerOpen && studioRefSource === 'zotero') renderStudioZoteroPickerList();
+    if (studioRefPickerOpen && studioRefSource === 'local') renderStudioLocalPickerList();
     showToast('已从参考列表移除');
   } catch (err) {
     showToast(`移除失败：${err instanceof Error ? err.message : String(err)}`);
@@ -3582,10 +3709,10 @@ function updateStudioCountersAndTitle(): void {
   if (!studioGenerating) {
     studioBtnGenerate.textContent =
       mode === 'ppt'
-        ? '一键生成组会 PPT'
+        ? '生成组会 PPT'
         : mode === 'notes'
-          ? '一键生成结构化笔记'
-          : '一键生成 PPT 与笔记';
+          ? '生成结构化笔记'
+          : '生成 PPT 与笔记';
   }
   studioBtnGenerate.disabled = studioGenerating || paperCount === 0;
   studioBtnAskChatAi.disabled = studioGenerating || paperCount === 0;
@@ -3598,8 +3725,8 @@ function renderStudioPapersList(): void {
   if (visiblePapers.length === 0) {
     studioPapersList.innerHTML = `
       <div class="empty-state">
-        当前尚无已划重点或已添加的文献。<br/>
-        你可以直接点击上方「<strong>从 Zotero 添加</strong>」或「<strong>从桌面 / 本地添加</strong>」纳入参考 PDF，或在阅读器中划词「高亮保存」。
+        暂无已划重点或已添加的文献。<br/>
+        点击上方「<strong>添加参考文献</strong>」从 Zotero 或桌面导入，或在阅读器中划词「高亮保存」。
       </div>
     `;
     updateStudioCountersAndTitle();
@@ -3617,40 +3744,45 @@ function renderStudioPapersList(): void {
     const isExpanded = studioExpandedDocIds.has(p.docId);
 
     const card = document.createElement('div');
-    card.className = `studio-paper-card${isEffectivelySelected ? ' selected' : ''}${isRefOnly ? ' is-ref-card' : ''}`;
+    card.className = `studio-paper-card${isEffectivelySelected ? ' selected' : ''}`;
 
-    const metaParts = [p.authorShort, p.year, p.publication].filter(Boolean).join(' · ');
     const srcOriginLabel =
-      p.addedFrom === 'zotero' ? 'Zotero 参考' : p.addedFrom === 'desktop' ? '桌面 PDF' : '本地 PDF';
+      p.addedFrom === 'zotero' ? 'Zotero' : p.addedFrom === 'desktop' ? '桌面 PDF' : '本地 PDF';
     const digestReady = Boolean(p.abstract || p.referenceExcerpt || p.zoteroNoteSnippet);
+    const metaSegments = [
+      p.authorShort,
+      p.year,
+      p.publication,
+      !p.authorShort && !p.publication ? p.fileName : null,
+      p.zoteroItemKey && !isRefOnly ? 'Zotero' : null,
+      isRefOnly
+        ? `参考对比 (${srcOriginLabel})`
+        : `${selectedCount}/${filteredHls.length} 条重点`,
+      isRefOnly
+        ? digestReady
+          ? '含摘要'
+          : p.sourcePath
+            ? '生成时自动提取摘要'
+            : '仅元数据'
+        : p.isReferenceAdded
+          ? '参考补充'
+          : null,
+      p.zoteroAnnotationCount > 0 && studioIncludeZotero.checked
+        ? `Zotero 标注 ${p.zoteroAnnotationCount}`
+        : null,
+    ].filter(Boolean);
+
     const head = document.createElement('div');
     head.className = 'studio-paper-head';
     head.innerHTML = `
       <input type="checkbox" class="studio-paper-cb" ${isPaperChecked ? 'checked' : ''} />
       <div class="studio-paper-info">
         <div class="studio-paper-title">${escapeHtml(p.title)}</div>
-        <div class="studio-paper-meta">
-          ${p.zoteroItemKey ? '<span class="z-badge z-badge-sm">Z</span>' : ''}
-          <span>${escapeHtml(metaParts || p.fileName)}</span>
-          ${
-            isRefOnly
-              ? `<span class="studio-ref-tag">参考对比 · ${srcOriginLabel}</span>${
-                  digestReady
-                    ? '<span class="studio-ref-tag studio-ref-tag-ok">含摘要/要点</span>'
-                    : p.sourcePath
-                      ? '<span class="folder-tag">生成时自动提取摘要与原图</span>'
-                      : '<span class="folder-tag">仅元数据</span>'
-                }`
-              : `<span class="folder-tag">${selectedCount}/${filteredHls.length} 条重点</span>${
-                  p.isReferenceAdded ? '<span class="studio-ref-tag">参考补充</span>' : ''
-                }`
-          }
-          ${p.zoteroAnnotationCount > 0 && studioIncludeZotero.checked ? `<span class="folder-tag folder-tag-dl">含 Zotero 标注 ${p.zoteroAnnotationCount}</span>` : ''}
-        </div>
+        <div class="studio-paper-meta">${escapeHtml(metaSegments.join(' · '))}</div>
       </div>
       <div class="studio-paper-head-actions">
-        <button type="button" class="mini-btn act-expand">${
-          isExpanded ? '收起 ▴' : isRefOnly ? '摘要/备注 ▾' : '展开明细 ▾'
+        <button type="button" class="text-action-btn act-expand">${
+          isExpanded ? '收起 ▴' : isRefOnly ? '摘要 ▾' : '明细 ▾'
         }</button>
         ${
           p.isReferenceAdded
@@ -3754,14 +3886,14 @@ function renderStudioPapersList(): void {
           const hChecked = isPaperChecked && !studioExcludedHlIds.has(key);
           const row = document.createElement('label');
           row.className = 'studio-hl-item';
-          row.dataset.color = h.color;
           const primaryText = (h.translatedText || h.cleanedText || '').trim();
           const snippet = primaryText.length > 110 ? `${primaryText.slice(0, 110)}…` : primaryText;
+          const dotHex = HIGHLIGHT_SWATCH_HEX[h.color] || '#eab308';
           row.innerHTML = `
             <input type="checkbox" ${hChecked ? 'checked' : ''} />
             <div class="studio-hl-text">
-              <div><strong>[P.${h.pageNum} · ${STUDIO_COLOR_LABEL[h.color]}]</strong> ${escapeHtml(snippet)}</div>
-              ${h.comment ? `<div class="studio-hl-sub">💡 批注：${escapeHtml(h.comment)}</div>` : ''}
+              <div><span class="studio-hl-meta"><span class="hl-dot" style="background:${dotHex}"></span>P.${h.pageNum} · ${STUDIO_COLOR_LABEL[h.color]}</span>${escapeHtml(snippet)}</div>
+              ${h.comment ? `<div class="studio-hl-sub">批注：${escapeHtml(h.comment)}</div>` : ''}
             </div>
           `;
           row.querySelector<HTMLInputElement>('input')?.addEventListener('change', (ev) => {
@@ -3844,8 +3976,8 @@ async function refreshStudioData(resetSelection = false): Promise<void> {
 
     updateTopbarAndRibbon();
     renderStudioPapersList();
-    if (studioPickerMode === 'zotero') renderStudioZoteroPickerList();
-    if (studioPickerMode === 'local') renderStudioLocalPickerList();
+    if (studioRefPickerOpen && studioRefSource === 'zotero') renderStudioZoteroPickerList();
+    if (studioRefPickerOpen && studioRefSource === 'local') renderStudioLocalPickerList();
   } catch (err) {
     studioPapersList.innerHTML = `<div class="empty-state">加载文献列表失败：${escapeHtml(err instanceof Error ? err.message : String(err))}</div>`;
   }
@@ -3853,11 +3985,9 @@ async function refreshStudioData(resetSelection = false): Promise<void> {
 
 function openStudioModal(): void {
   studioTitleTouched = false;
-  studioPickerMode = 'none';
-  studioZoteroPicker.classList.add('hidden');
-  studioLocalPicker.classList.add('hidden');
-  studioBtnAddZotero.classList.remove('active');
-  studioBtnAddLocal.classList.remove('active');
+  setStudioRefPickerOpen(false);
+  studioFilterMenu.classList.add('hidden');
+  updateStudioFilterDot();
   switchStudioTab('papers');
   studioBackdrop.classList.remove('hidden');
   void refreshStudioData(true);
@@ -5056,18 +5186,32 @@ function bindEvents(): void {
 
   btnOpenMenu.addEventListener('click', (e) => {
     e.stopPropagation();
-    recentMenu.classList.add('hidden');
+    prefsMenu.classList.add('hidden');
     const opening = openMenu.classList.contains('hidden');
     if (opening) {
-      renderOpenMenuLocalList();
+      if (activeOpenMenuTab === 'local') renderOpenMenuLocalList();
+      else renderOpenMenuRecentList();
       void refreshContextAndLocalDocs(true);
     }
     openMenu.classList.toggle('hidden', !opening);
+  });
+  openMenuTabs.querySelectorAll<HTMLButtonElement>('.menu-tab').forEach((tabBtn) => {
+    tabBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      switchOpenMenuTab(tabBtn.dataset.openTab === 'recent' ? 'recent' : 'local');
+    });
   });
   menuActNativePick.addEventListener('click', () => void pickLocalPdfs());
   menuActWebPick.addEventListener('click', () => triggerWebFileInput());
   menuRefreshLocal.addEventListener('click', () => void refreshContextAndLocalDocs(false));
   btnWelcomeRefreshLocal.addEventListener('click', () => void refreshContextAndLocalDocs(false));
+
+  document.querySelectorAll<HTMLButtonElement>('#welcome-hub-panel [data-welcome-tab]').forEach((tabBtn) => {
+    tabBtn.addEventListener('click', () => {
+      const tab = tabBtn.dataset.welcomeTab as 'local' | 'zotero' | 'recent' | 'context';
+      switchWelcomeTab(tab, true);
+    });
+  });
 
   menuPathGo.addEventListener('click', async () => {
     if (await openPastedPaths(menuPathInput.value)) menuPathInput.value = '';
@@ -5087,7 +5231,6 @@ function bindEvents(): void {
       if (await openPastedPaths(welcomePathInput.value)) welcomePathInput.value = '';
     }
   });
-  document.querySelector('.dropzone-hint')?.addEventListener('click', () => triggerWebFileInput());
 
   hiddenFileInput.addEventListener('change', () => {
     if (hiddenFileInput.files?.length) {
@@ -5095,12 +5238,49 @@ function bindEvents(): void {
     }
   });
 
-  btnRecent.addEventListener('click', (e) => {
+  // Consolidated Reading Preferences & Settings Popover
+  btnPrefsMenu.addEventListener('click', (e) => {
     e.stopPropagation();
     openMenu.classList.add('hidden');
-    const opening = recentMenu.classList.contains('hidden');
-    if (opening) renderRecentDropdown();
-    recentMenu.classList.toggle('hidden', !opening);
+    prefsMenu.classList.toggle('hidden');
+  });
+  prefsSelectMode.querySelectorAll<HTMLButtonElement>('.seg-pill').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const nextMode = btn.dataset.selectMode === 'auto_translate' ? 'auto_translate' : 'menu';
+      if (settings.selectActionMode === nextMode) return;
+      const res = await callToolJson<{ settings: PublicTranslatorSettings }>('reader_save_settings', {
+        selectActionMode: nextMode,
+        autoTranslateOnSelect: nextMode === 'auto_translate',
+      });
+      settings = res.settings;
+      updateTopbarAndRibbon();
+      showToast(
+        nextMode === 'auto_translate'
+          ? '已切换为「划词即译」：松开鼠标直接翻译'
+          : '已切换为「划词选单」：弹出翻译 / 高亮 / 问 AI 选单',
+      );
+    });
+  });
+  prefsReadingTheme.querySelectorAll<HTMLButtonElement>('.seg-pill').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const next = (btn.dataset.rtheme || 'original') as ReadingTheme;
+      settings.readingTheme = next;
+      applyReadingTheme(next);
+      try {
+        const res = await callToolJson<{ settings: PublicTranslatorSettings }>('reader_save_settings', {
+          readingTheme: next,
+        });
+        settings = res.settings;
+      } catch {
+        // ignore persistence hiccup
+      }
+    });
+  });
+  prefsActFind.addEventListener('click', () => {
+    prefsMenu.classList.add('hidden');
+    openQuickFindBar();
   });
 
   btnPrevPage.addEventListener('click', () => scrollToPage(currentPageNum - 1));
@@ -5140,44 +5320,6 @@ function bindEvents(): void {
     { passive: false },
   );
 
-  // Reading Paper Theme toggle (Original -> Warm Sepia -> Dark Night)
-  btnReadingTheme.addEventListener('click', async () => {
-    const order: ReadingTheme[] = ['original', 'sepia', 'dark'];
-    const curr = settings.readingTheme || 'original';
-    const next = order[(order.indexOf(curr) + 1) % order.length];
-    settings.readingTheme = next;
-    applyReadingTheme(next);
-    const labels: Record<ReadingTheme, string> = {
-      original: '已切换为「原色纸白」阅读模式',
-      sepia: '已切换为「温暖护眼」米黄纸张模式',
-      dark: '已切换为「暗色夜读」护眼反色模式',
-    };
-    showToast(labels[next]);
-    try {
-      const res = await callToolJson<{ settings: PublicTranslatorSettings }>('reader_save_settings', {
-        readingTheme: next,
-      });
-      settings = res.settings;
-    } catch {
-      // ignore persistence hiccup
-    }
-  });
-
-  btnAutoMode.addEventListener('click', async () => {
-    const nextMode = settings.selectActionMode === 'auto_translate' ? 'menu' : 'auto_translate';
-    const res = await callToolJson<{ settings: PublicTranslatorSettings }>('reader_save_settings', {
-      selectActionMode: nextMode,
-      autoTranslateOnSelect: nextMode === 'auto_translate',
-    });
-    settings = res.settings;
-    updateTopbarAndRibbon();
-    showToast(
-      nextMode === 'auto_translate'
-        ? '已切换为「划词即译」：松开鼠标直接翻译（浮窗内仍可点「✨ 问 AI」）'
-        : '已切换为「划词选单」：划词后弹出「翻译 / 问 AI / 引用」选择条',
-    );
-  });
-
   btnRibbonStaged.addEventListener('click', () => void clearStagedContexts());
 
   btnInspector.addEventListener('click', () => {
@@ -5200,13 +5342,9 @@ function bindEvents(): void {
   });
 
   // Ribbon quick actions
-  ribbonZoteroTag.addEventListener('click', () => {
-    if (currentZoteroItem) openInspectorTab('zotero');
-  });
   ribbonTitle.addEventListener('click', () => {
     if (currentZoteroItem) openInspectorTab('zotero');
   });
-  btnRibbonStudio.addEventListener('click', () => openStudioModal());
   btnRibbonZoteroOpen.addEventListener('click', () => {
     if (!currentZoteroItem) return;
     void callToolJson('reader_zotero_open_desktop', {
@@ -5219,9 +5357,6 @@ function bindEvents(): void {
   });
   btnRibbonSync.addEventListener('click', () => void syncHighlightsToZotero());
   btnRibbonSearch.addEventListener('click', () => openQuickFindBar());
-  btnRibbonClose.addEventListener('click', () => {
-    if (currentDoc) void closeTab(currentDoc.sourcePath);
-  });
 
   // Floating Quick Find Bar events
   findBarInput.addEventListener('keydown', (e) => {
@@ -5279,7 +5414,10 @@ function bindEvents(): void {
 
   // Inspector batch actions
   btnSyncAllZotero.addEventListener('click', () => void syncHighlightsToZotero());
-  btnInspStudio.addEventListener('click', () => openStudioModal());
+  btnInspExportMenu.addEventListener('click', (e) => {
+    e.stopPropagation();
+    inspExportMenu.classList.toggle('hidden');
+  });
   btnStudio.addEventListener('click', () => openStudioModal());
   btnWelcomeStudio.addEventListener('click', () => openStudioModal());
 
@@ -5301,6 +5439,7 @@ function bindEvents(): void {
     renderStudioPapersList();
   });
   studioSelOpen.addEventListener('click', () => {
+    studioFilterMenu.classList.add('hidden');
     const openKeys = new Set(openTabs.map((t) => normalizePathKey(t.path)));
     studioSelectedDocIds.clear();
     studioExcludedHlIds.clear();
@@ -5318,15 +5457,20 @@ function bindEvents(): void {
     studioSelectedDocIds.clear();
     renderStudioPapersList();
   });
+  studioBtnFilter.addEventListener('click', (e) => {
+    e.stopPropagation();
+    studioFilterMenu.classList.toggle('hidden');
+  });
   studioIncludeZotero.addEventListener('change', () => {
+    updateStudioFilterDot();
     void refreshStudioData(false);
   });
 
-  // Add More Reference Papers Pickers (Zotero / Desktop & Local PDFs)
-  studioBtnAddZotero.addEventListener('click', () => setStudioPickerMode('zotero'));
-  studioBtnAddLocal.addEventListener('click', () => setStudioPickerMode('local'));
-  studioZClose.addEventListener('click', () => setStudioPickerMode('none'));
-  studioLocalClose.addEventListener('click', () => setStudioPickerMode('none'));
+  // Unified Add Reference Papers Picker (Segmented: Zotero | Desktop & Local)
+  studioBtnAddRef.addEventListener('click', () => setStudioRefPickerOpen(!studioRefPickerOpen));
+  studioRefPickerClose.addEventListener('click', () => setStudioRefPickerOpen(false));
+  studioBtnAddZotero.addEventListener('click', () => setStudioRefSource('zotero'));
+  studioBtnAddLocal.addEventListener('click', () => setStudioRefSource('local'));
 
   studioZSearch.addEventListener('input', () => {
     if (studioZoteroSearchTimer !== null) window.clearTimeout(studioZoteroSearchTimer);
@@ -5382,6 +5526,7 @@ function bindEvents(): void {
         studioActiveColors.add(col);
         chip.classList.add('active');
       }
+      updateStudioFilterDot();
       renderStudioPapersList();
     });
   });
@@ -5439,6 +5584,7 @@ function bindEvents(): void {
     showToast('已发送到对话 AI 审阅');
   });
   btnCopyRichNotes.addEventListener('click', () => {
+    inspExportMenu.classList.add('hidden');
     void copyHighlightsRichForZotero();
   });
 
@@ -5464,6 +5610,7 @@ function bindEvents(): void {
     await syncHighlightsToZotero(pendingZoteroSyncIds);
   });
   btnExportMd.addEventListener('click', async () => {
+    inspExportMenu.classList.add('hidden');
     if (!currentDoc) return;
     if (highlights.length === 0) {
       showToast('当前没有保存的高亮译文可导出');
@@ -5610,8 +5757,7 @@ function bindEvents(): void {
   document.addEventListener('mousedown', (e) => {
     const target = e.target as HTMLElement | null;
     if (!target?.closest('.dropdown-wrap')) {
-      recentMenu.classList.add('hidden');
-      openMenu.classList.add('hidden');
+      closeAllDropdowns();
     }
     if (!target?.closest('#selection-bar')) {
       hideSelectionBar();
@@ -5739,7 +5885,10 @@ function bindEvents(): void {
   });
 
   // Settings Modal events
-  btnSettings.addEventListener('click', openSettingsModal);
+  btnSettings.addEventListener('click', () => {
+    prefsMenu.classList.add('hidden');
+    openSettingsModal();
+  });
   btnSettingsClose.addEventListener('click', () => settingsBackdrop.classList.add('hidden'));
   btnSettingsCancel.addEventListener('click', () => settingsBackdrop.classList.add('hidden'));
   settingsBackdrop.addEventListener('click', (e) => {
@@ -5918,8 +6067,7 @@ function bindEvents(): void {
       closeTranslatePopover(true);
       closeAskAiPopover();
       hideSelectionBar();
-      recentMenu.classList.add('hidden');
-      openMenu.classList.add('hidden');
+      closeAllDropdowns();
       return;
     }
 

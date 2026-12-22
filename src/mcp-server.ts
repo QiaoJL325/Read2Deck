@@ -50,7 +50,7 @@ import type {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const APP_URI = `ui://zotero-pdf-translator/app-v${APP_VERSION}.html`;
 const LEGACY_APP_URI = 'ui://zotero-pdf-translator/app.html';
 const DEFAULT_CHUNK_BYTES = 512 * 1024;

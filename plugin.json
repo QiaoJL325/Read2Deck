@@ -1,7 +1,7 @@
 {
   "name": "zotero-pdf-translator",
   "displayName": "文献划词翻译",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "右侧边栏 PDF 学术文献划词翻译、AI 问答与组会汇报工坊插件，与 Zotero 7 文献库深度联动：支持划词即译、直接向 AI 提问、双语高亮与 Zotero 笔记回写，并支持跨多篇 PDF 文献划重点一键生成 16:9 学术组会汇报 PPT (.pptx) 与多文献结构化精读笔记 (.md)。",
   "author": {
     "name": "QiaoJL325",

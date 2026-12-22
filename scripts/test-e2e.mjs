@@ -238,7 +238,7 @@ try {
 
   console.log('2. Checking MCP App UI resource...');
   const resources = await client.listResources();
-  const appRes = resources.resources.find((r) => r.uri === 'ui://zotero-pdf-translator/app-v1.6.0.html');
+  const appRes = resources.resources.find((r) => r.uri === 'ui://zotero-pdf-translator/app-v1.7.0.html');
   assert.ok(appRes, 'Versioned UI resource must be registered');
   assert.equal(appRes.mimeType, 'text/html;profile=mcp-app');
   assert.ok(
@@ -254,16 +254,19 @@ try {
   assert.ok(!html.includes('/*__INLINE_CSS__*/'), 'CSS placeholder must be replaced');
   assert.ok(html.includes('id="selection-bar"'), 'Selection choice bar must be present');
   assert.ok(html.includes('id="ask-ai-popover"'), 'Ask-AI custom question popover must be present');
-  assert.ok(html.includes('id="btn-ribbon-close"'), 'Close current document button must be present');
   assert.ok(html.includes('id="btn-tabs-close-all"'), 'Close all tabs button must be present');
   assert.ok(html.includes('id="hidden-file-input"'), 'Browser file input fallback must be present');
-  assert.ok(html.includes('id="open-menu"'), 'Quick open dropdown menu must be present');
-  assert.ok(html.includes('id="btn-reading-theme"'), 'Reading paper theme toggle must be present');
+  assert.ok(html.includes('id="open-menu"'), 'Unified open & recent dropdown menu must be present');
+  assert.ok(html.includes('id="open-menu-tabs"'), 'Unified open menu tabs (local/recent) must be present');
+  assert.ok(html.includes('id="prefs-menu"'), 'Consolidated reading preferences menu must be present');
+  assert.ok(html.includes('id="prefs-reading-theme"'), 'Reading paper theme segmented control must be present');
+  assert.ok(html.includes('id="prefs-select-mode"'), 'Selection behavior segmented control must be present');
+  assert.ok(html.includes('id="welcome-hub-panel"'), 'Unified tabbed welcome hub must be present');
+  assert.ok(html.includes('id="btn-insp-export-menu"'), 'Consolidated inspector export menu must be present');
   assert.ok(html.includes('id="find-bar"'), 'Floating quick find bar must be present');
   assert.ok(html.includes('id="hl-filter-input"'), 'Highlights filter input must be present');
   assert.ok(html.includes('id="sel-btn-copy"'), 'Selection clean-copy button must be present');
   assert.ok(html.includes('id="btn-studio"'), 'Meeting PPT Studio topbar button must be present');
-  assert.ok(html.includes('id="btn-ribbon-studio"'), 'Meeting PPT Studio ribbon shortcut must be present');
   assert.ok(html.includes('studio-label-short'), 'Compact PPT label for narrow side pane must be present');
   assert.ok(html.includes('id="sel-btn-highlight"'), 'Direct selection-bar highlight button must be present');
   assert.ok(html.includes('id="pop-btn-del-hl"'), 'Popover highlight delete button must be present');
@@ -273,8 +276,11 @@ try {
   assert.ok(html.includes('id="studio-theme-grid"'), 'Meeting PPT theme selector must be present');
   assert.ok(html.includes('data-theme-id="norman_editorial"'), 'Norman editorial default PPT theme must be present');
   assert.ok(html.includes('id="studio-include-visuals"'), 'Original PDF cover & figure extraction toggle must be present');
-  assert.ok(html.includes('id="studio-btn-add-zotero"'), 'Studio add-from-Zotero reference button must be present');
-  assert.ok(html.includes('id="studio-btn-add-local"'), 'Studio add-from-Desktop/local reference button must be present');
+  assert.ok(html.includes('id="studio-btn-add-ref"'), 'Consolidated Studio add-reference button must be present');
+  assert.ok(html.includes('id="studio-ref-picker"'), 'Unified Studio reference picker panel must be present');
+  assert.ok(html.includes('id="studio-filter-menu"'), 'Consolidated Studio filter popover must be present');
+  assert.ok(html.includes('id="studio-btn-add-zotero"'), 'Studio Zotero source tab must be present');
+  assert.ok(html.includes('id="studio-btn-add-local"'), 'Studio local/Desktop source tab must be present');
   assert.ok(html.includes('id="studio-zotero-picker"'), 'Inline Studio Zotero reference picker must be present');
   assert.ok(html.includes('id="studio-local-picker"'), 'Inline Studio local/Desktop reference picker must be present');
   assert.ok(html.includes('id="studio-file-input"'), 'Dedicated Studio file input must be present');
@@ -285,7 +291,7 @@ try {
   const tools = await client.listTools();
   const openTool = tools.tools.find((t) => t.name === 'open_pdf_translator');
   assert.ok(openTool, 'open_pdf_translator must be registered');
-  assert.equal(openTool._meta?.ui?.resourceUri, 'ui://zotero-pdf-translator/app-v1.6.0.html');
+  assert.equal(openTool._meta?.ui?.resourceUri, 'ui://zotero-pdf-translator/app-v1.7.0.html');
   const entrypoints = openTool._meta?.['com.google.antigravity/ui']?.entrypoints;
   assert.ok(Array.isArray(entrypoints) && entrypoints.length === 2, 'aux_pane and global entrypoints required');
   assert.ok(tools.tools.some((t) => t.name === 'zotero_pdf_search'));
