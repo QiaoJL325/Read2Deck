@@ -77,7 +77,7 @@ interface OutlineEntry {
 // ---------------------------------------------------------------------------
 // MCP App SDK setup (handlers registered BEFORE connect!)
 // ---------------------------------------------------------------------------
-const app = new App({ name: '文献划词翻译', version: '1.5.0' }, {}, { autoResize: false });
+const app = new App({ name: '文献划词翻译', version: '1.6.0' }, {}, { autoResize: false });
 const pdfAssetCache = new Map<string, Uint8Array>();
 
 const HIGHLIGHT_SWATCH_HEX: Record<HighlightColor, string> = {
@@ -165,6 +165,7 @@ class McpBinaryDataFactory {
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 const hiddenFileInput = $<HTMLInputElement>('hidden-file-input');
+const studioFileInput = $<HTMLInputElement>('studio-file-input');
 
 const btnZoteroDrawer = $<HTMLButtonElement>('btn-zotero-drawer');
 const zoteroCountPill = $<HTMLSpanElement>('zotero-count-pill');
@@ -380,6 +381,25 @@ const studioSelOpen = $<HTMLButtonElement>('studio-sel-open');
 const studioSelNone = $<HTMLButtonElement>('studio-sel-none');
 const studioIncludeZotero = $<HTMLInputElement>('studio-include-zotero');
 const studioColorFilters = $<HTMLDivElement>('studio-color-filters');
+const studioBtnAddZotero = $<HTMLButtonElement>('studio-btn-add-zotero');
+const studioBtnAddLocal = $<HTMLButtonElement>('studio-btn-add-local');
+const studioZoteroPicker = $<HTMLDivElement>('studio-zotero-picker');
+const studioZConfirm = $<HTMLButtonElement>('studio-z-confirm');
+const studioZClose = $<HTMLButtonElement>('studio-z-close');
+const studioZSearch = $<HTMLInputElement>('studio-z-search');
+const studioZCollection = $<HTMLSelectElement>('studio-z-collection');
+const studioZPdfOnly = $<HTMLInputElement>('studio-z-pdf-only');
+const studioZStatus = $<HTMLDivElement>('studio-z-status');
+const studioZList = $<HTMLDivElement>('studio-z-list');
+const studioLocalPicker = $<HTMLDivElement>('studio-local-picker');
+const studioLocalRefresh = $<HTMLButtonElement>('studio-local-refresh');
+const studioLocalClose = $<HTMLButtonElement>('studio-local-close');
+const studioLocalNativePick = $<HTMLButtonElement>('studio-local-native-pick');
+const studioLocalWebPick = $<HTMLButtonElement>('studio-local-web-pick');
+const studioLocalUploadStatus = $<HTMLSpanElement>('studio-local-upload-status');
+const studioLocalPathInput = $<HTMLInputElement>('studio-local-path-input');
+const studioLocalPathAdd = $<HTMLButtonElement>('studio-local-path-add');
+const studioLocalList = $<HTMLDivElement>('studio-local-list');
 const studioPapersList = $<HTMLDivElement>('studio-papers-list');
 const studioTitleInput = $<HTMLInputElement>('studio-title');
 const studioSubtitleInput = $<HTMLInputElement>('studio-subtitle');
@@ -478,6 +498,12 @@ let studioLlmModel = '';
 let studioTitleTouched = false;
 let studioGenerating = false;
 let studioLastResult: StudioGenerateResult | null = null;
+let studioPickerMode: 'none' | 'zotero' | 'local' = 'none';
+let studioZoteroPendingKeys = new Set<string>();
+let studioZoteroPickerItems: ZoteroItemSummary[] = [];
+let studioZoteroPickerCollections: ZoteroCollection[] = [];
+let studioZoteroSearchTimer: number | null = null;
+let studioLocalBusy = false;
 
 let hlFilterText = '';
 let hlFilterColor: 'all' | HighlightColor = 'all';
@@ -3149,6 +3175,10 @@ function switchStudioTab(tab: 'papers' | 'config' | 'result'): void {
   $('studio-pane-result').classList.toggle('hidden', tab !== 'result');
 }
 
+function isStudioPaperReferenceOnly(p: StudioPaperSummary): boolean {
+  return p.highlights.length === 0 && Boolean(p.isReferenceAdded);
+}
+
 function getFilteredHighlightsForPaper(p: StudioPaperSummary) {
   const includeZ = studioIncludeZotero.checked;
   return p.highlights.filter((h) => {
@@ -3157,26 +3187,382 @@ function getFilteredHighlightsForPaper(p: StudioPaperSummary) {
   });
 }
 
+function isStudioPaperVisible(p: StudioPaperSummary): boolean {
+  return getFilteredHighlightsForPaper(p).length > 0 || isStudioPaperReferenceOnly(p);
+}
+
 function getSelectedHighlightsForPaper(p: StudioPaperSummary) {
   if (!studioSelectedDocIds.has(p.docId)) return [];
   return getFilteredHighlightsForPaper(p).filter((h) => !studioExcludedHlIds.has(`${p.docId}:${h.id}`));
 }
 
+function isStudioPaperIncludedInRun(p: StudioPaperSummary): boolean {
+  if (!studioSelectedDocIds.has(p.docId)) return false;
+  if (isStudioPaperReferenceOnly(p)) return true;
+  return getSelectedHighlightsForPaper(p).length > 0;
+}
+
+function isAlreadyInStudio(opts: { zoteroKey?: string; path?: string }): boolean {
+  const normKey = opts.zoteroKey?.trim().toUpperCase();
+  const normP = opts.path ? normalizePathKey(opts.path) : '';
+  return studioPapers.some((p) => {
+    if (normKey && p.zoteroItemKey?.toUpperCase() === normKey) return true;
+    if (normP && p.sourcePath && normalizePathKey(p.sourcePath) === normP) return true;
+    return false;
+  });
+}
+
+function updateStudioZConfirmBtn(): void {
+  const n = studioZoteroPendingKeys.size;
+  studioZConfirm.textContent = `添加已选 (${n})`;
+  studioZConfirm.disabled = n === 0;
+}
+
+function setStudioPickerMode(mode: 'none' | 'zotero' | 'local'): void {
+  studioPickerMode = studioPickerMode === mode ? 'none' : mode;
+  studioZoteroPicker.classList.toggle('hidden', studioPickerMode !== 'zotero');
+  studioLocalPicker.classList.toggle('hidden', studioPickerMode !== 'local');
+  studioBtnAddZotero.classList.toggle('active', studioPickerMode === 'zotero');
+  studioBtnAddLocal.classList.toggle('active', studioPickerMode === 'local');
+
+  if (studioPickerMode === 'zotero') {
+    studioZoteroPendingKeys.clear();
+    updateStudioZConfirmBtn();
+    void refreshStudioZoteroPicker();
+    window.requestAnimationFrame(() => studioZSearch.focus());
+  } else if (studioPickerMode === 'local') {
+    renderStudioLocalPickerList();
+    void refreshStudioLocalQuickList(true);
+  }
+}
+
+async function refreshStudioZoteroPicker(): Promise<void> {
+  studioZStatus.textContent = '正在搜索本地 Zotero 文献库…';
+  try {
+    const res = await callToolJson<{
+      status: ZoteroStatus;
+      collections: ZoteroCollection[];
+      items: ZoteroItemSummary[];
+      totalMatched: number;
+    }>('reader_zotero_browse', {
+      query: studioZSearch.value.trim() || undefined,
+      collectionKey: studioZCollection.value || undefined,
+      onlyWithPdf: studioZPdfOnly.checked,
+      limit: 100,
+    });
+
+    if (!res.status.available) {
+      studioZStatus.textContent = `⚠️ 未检测到本地 Zotero 库：${res.status.error || '请在设置中配置 Zotero 数据目录'}`;
+      studioZList.innerHTML = '<div class="empty-state" style="padding:12px">无法连接本地 Zotero，请先在右上角「设置」检查 Zotero 数据目录。</div>';
+      return;
+    }
+
+    studioZoteroPickerCollections = res.collections || [];
+    studioZoteroPickerItems = res.items || [];
+
+    // Populate collections dropdown while preserving active selection
+    const prevCol = studioZCollection.value;
+    studioZCollection.innerHTML = '<option value="">全部文集</option>';
+    for (const c of studioZoteroPickerCollections) {
+      const opt = document.createElement('option');
+      opt.value = c.key;
+      opt.textContent = `${c.name} (${c.itemCount})`;
+      studioZCollection.appendChild(opt);
+    }
+    if (prevCol && studioZoteroPickerCollections.some((c) => c.key === prevCol)) {
+      studioZCollection.value = prevCol;
+    }
+
+    studioZStatus.textContent = `共匹配 ${res.totalMatched} 篇 Zotero 文献（勾选后点右上角「添加已选」，或直接点行尾「+ 添加」）`;
+    renderStudioZoteroPickerList();
+  } catch (err) {
+    studioZStatus.textContent = `读取失败：${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+function renderStudioZoteroPickerList(): void {
+  studioZList.innerHTML = '';
+  if (studioZoteroPickerItems.length === 0) {
+    studioZList.innerHTML = '<div class="empty-state" style="padding:12px">未找到匹配的 Zotero 文献，请尝试更换搜索词或取消勾选「仅含 PDF」。</div>';
+    return;
+  }
+
+  for (const item of studioZoteroPickerItems) {
+    const already = isAlreadyInStudio({
+      zoteroKey: item.key,
+      path: item.pdfAttachment?.resolvedPath || undefined,
+    });
+    const isChecked = studioZoteroPendingKeys.has(item.key);
+    const row = document.createElement('div');
+    row.className = `studio-ref-row${already ? ' is-added' : ''}`;
+    const meta = [item.authorShort || '未知作者', item.year || 'n.d.', item.publication].filter(Boolean).join(' · ');
+    row.innerHTML = `
+      <input type="checkbox" class="studio-z-cb" ${already ? 'disabled checked' : isChecked ? 'checked' : ''} />
+      <div class="studio-ref-row-info" title="${escapeHtml(item.title)}">
+        <div class="studio-ref-row-title">${escapeHtml(item.title)}</div>
+        <div class="studio-ref-row-meta">
+          <span>${escapeHtml(meta)}</span>
+          ${item.hasPdf ? '<span class="studio-ref-tag studio-ref-tag-ok">PDF</span>' : '<span class="folder-tag">仅元数据/摘要</span>'}
+          ${item.annotationCount > 0 ? `<span class="folder-tag folder-tag-dl">${item.annotationCount} 条标注</span>` : ''}
+        </div>
+      </div>
+      ${
+        already
+          ? '<span class="folder-tag">已在列表</span>'
+          : '<button type="button" class="mini-btn mini-btn-accent act-quick-add">+ 添加</button>'
+      }
+    `;
+
+    const cb = row.querySelector<HTMLInputElement>('.studio-z-cb');
+    const toggleKey = (checked: boolean) => {
+      if (already) return;
+      if (checked) studioZoteroPendingKeys.add(item.key);
+      else studioZoteroPendingKeys.delete(item.key);
+      if (cb) cb.checked = checked;
+      updateStudioZConfirmBtn();
+    };
+    cb?.addEventListener('change', () => toggleKey(cb.checked));
+    row.querySelector('.studio-ref-row-info')?.addEventListener('click', () => {
+      if (!already) toggleKey(!studioZoteroPendingKeys.has(item.key));
+    });
+    row.querySelector('.act-quick-add')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      studioZoteroPendingKeys.delete(item.key);
+      updateStudioZConfirmBtn();
+      void addReferencesToStudio({ zoteroKeys: [item.key], addedFrom: 'zotero' });
+    });
+
+    studioZList.appendChild(row);
+  }
+}
+
+async function refreshStudioLocalQuickList(silent = false): Promise<void> {
+  try {
+    const res = await callToolJson<{ localPdfs?: LocalQuickPdfEntry[] }>('reader_get_context_docs');
+    if (Array.isArray(res.localPdfs)) {
+      localPdfs = res.localPdfs;
+    }
+    renderStudioLocalPickerList();
+    if (!silent) showToast(`已扫描桌面与下载文件夹，发现 ${localPdfs.length} 篇 PDF`);
+  } catch (err) {
+    if (!silent) showToast(`刷新失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+function renderStudioLocalPickerList(): void {
+  studioLocalList.innerHTML = '';
+  if (localPdfs.length === 0) {
+    studioLocalList.innerHTML =
+      '<div class="empty-state" style="padding:12px">桌面与下载文件夹暂未扫描到 PDF，可使用上方「系统文件选择器」或直接把 PDF 拖进窗口。</div>';
+    return;
+  }
+
+  for (const item of localPdfs) {
+    const already = isAlreadyInStudio({ path: item.path });
+    const row = document.createElement('div');
+    row.className = `studio-ref-row${already ? ' is-added' : ''}`;
+    row.innerHTML = `
+      <div class="studio-ref-row-info" title="${escapeHtml(item.path)}">
+        <div class="studio-ref-row-title">${escapeHtml(item.fileName)}</div>
+        <div class="studio-ref-row-meta">
+          <span class="folder-tag${item.folderLabel === '下载' ? ' folder-tag-dl' : ''}">${escapeHtml(item.folderLabel)}</span>
+          <span>${formatFileSize(item.size)}</span>
+          <span>${formatRelativeTime(item.mtimeMs)}</span>
+        </div>
+      </div>
+      ${
+        already
+          ? '<span class="folder-tag">已在列表</span>'
+          : '<button type="button" class="mini-btn mini-btn-accent act-add-local-one">+ 添加</button>'
+      }
+    `;
+
+    row.querySelector('.act-add-local-one')?.addEventListener('click', () => {
+      void addReferencesToStudio({ paths: [item.path], addedFrom: 'desktop' });
+    });
+
+    studioLocalList.appendChild(row);
+  }
+}
+
+async function addReferencesToStudio(params: {
+  zoteroKeys?: string[];
+  paths?: string[];
+  addedFrom: 'zotero' | 'local' | 'desktop';
+}): Promise<void> {
+  if ((!params.zoteroKeys || params.zoteroKeys.length === 0) && (!params.paths || params.paths.length === 0)) {
+    return;
+  }
+  try {
+    const res = await callToolJson<{
+      addedDocIds: string[];
+      newlyAddedCount: number;
+      alreadyExistedCount: number;
+      skipped: string[];
+      papers: StudioPaperSummary[];
+      localPdfs?: LocalQuickPdfEntry[];
+    }>('reader_studio_add_references', {
+      zoteroKeys: params.zoteroKeys,
+      paths: params.paths,
+      addedFrom: params.addedFrom,
+      extraPaths: openTabs.map((t) => t.path),
+      includeZoteroAnnotatedPapers: studioIncludeZotero.checked,
+    });
+
+    studioPapers = res.papers || studioPapers;
+    if (Array.isArray(res.localPdfs)) localPdfs = res.localPdfs;
+    for (const id of res.addedDocIds || []) {
+      studioSelectedDocIds.add(id);
+    }
+
+    renderStudioPapersList();
+    if (studioPickerMode === 'zotero') renderStudioZoteroPickerList();
+    if (studioPickerMode === 'local') renderStudioLocalPickerList();
+
+    if (res.newlyAddedCount > 0) {
+      showToast(`已添加 ${res.newlyAddedCount} 篇参考文献到组会 PPT 工坊！`, 3000);
+    } else if (res.alreadyExistedCount > 0) {
+      showToast('该文献已在列表中，已为你自动勾选');
+    }
+    if (res.skipped && res.skipped.length > 0) {
+      showToast(`部分文献跳过：${res.skipped[0]}`, 4200);
+    }
+
+    // Background-extract PDF abstract/excerpt + Page 1 cover for newly added local PDFs lacking Zotero abstract
+    const needHydrate = studioPapers.filter(
+      (p) =>
+        (res.addedDocIds || []).includes(p.docId) &&
+        Boolean(p.sourcePath) &&
+        (!p.abstract && !p.referenceExcerpt || !p.hasCoverVisual),
+    );
+    if (needHydrate.length > 0) {
+      void extractVisualsForStudioPapers(needHydrate, () => {}, { extractDigestOnlyIfMissing: true }).then(() => {
+        renderStudioPapersList();
+      });
+    }
+  } catch (err) {
+    showToast(`添加参考文献失败：${err instanceof Error ? err.message : String(err)}`, 4200);
+  }
+}
+
+async function removeStudioReferencePaper(paper: StudioPaperSummary): Promise<void> {
+  try {
+    const res = await callToolJson<{ ok: boolean; papers: StudioPaperSummary[] }>('reader_studio_remove_reference', {
+      docId: paper.docId,
+      zoteroItemKey: paper.zoteroItemKey || null,
+      extraPaths: openTabs.map((t) => t.path),
+      includeZoteroAnnotatedPapers: studioIncludeZotero.checked,
+    });
+    studioPapers = res.papers || [];
+    if (!studioPapers.some((p) => p.docId === paper.docId)) {
+      studioSelectedDocIds.delete(paper.docId);
+      studioExpandedDocIds.delete(paper.docId);
+    }
+    renderStudioPapersList();
+    if (studioPickerMode === 'zotero') renderStudioZoteroPickerList();
+    if (studioPickerMode === 'local') renderStudioLocalPickerList();
+    showToast('已从参考列表移除');
+  } catch (err) {
+    showToast(`移除失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+async function saveStudioReferenceRoleNote(paper: StudioPaperSummary, roleNote: string): Promise<void> {
+  const cleaned = roleNote.trim();
+  if ((paper.referenceRoleNote || '') === cleaned) return;
+  try {
+    await callToolJson('reader_studio_update_reference', {
+      docId: paper.docId,
+      sourcePath: paper.sourcePath || null,
+      fileName: paper.fileName,
+      zoteroItemKey: paper.zoteroItemKey || null,
+      roleNote: cleaned,
+    });
+    paper.referenceRoleNote = cleaned || undefined;
+    showToast(cleaned ? '已保存参考用途备注' : '已清除参考用途备注', 1800);
+  } catch (err) {
+    showToast(`保存备注失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+async function pickLocalPdfsForStudio(): Promise<void> {
+  if (pickingInFlight || studioLocalBusy) {
+    showToast('文件选择窗口正在打开中，请稍候或在任务栏查看');
+    return;
+  }
+  pickingInFlight = true;
+  studioLocalNativePick.disabled = true;
+  try {
+    const res = await callToolJson<{
+      paths: string[];
+      skipped?: string[];
+      cancelled?: boolean;
+      error?: string | null;
+    }>('reader_pick_pdf');
+
+    if (res.error) {
+      showToast(`系统选择器不可用（${res.error}），已切换为网页文件选择器`, 3800);
+      studioFileInput.value = '';
+      studioFileInput.click();
+      return;
+    }
+    if (res.skipped && res.skipped.length > 0) {
+      showToast(`部分文件跳过：${res.skipped[0]}`, 4000);
+    }
+    if (res.paths && res.paths.length > 0) {
+      await addReferencesToStudio({ paths: res.paths, addedFrom: 'desktop' });
+    }
+  } catch (err) {
+    showToast(`调用系统选择器失败，已切换网页选择器：${err instanceof Error ? err.message : String(err)}`, 4000);
+    studioFileInput.value = '';
+    studioFileInput.click();
+  } finally {
+    pickingInFlight = false;
+    studioLocalNativePick.disabled = false;
+  }
+}
+
+async function addLocalFilesToStudio(files: FileList | File[]): Promise<void> {
+  if (studioLocalBusy) return;
+  studioLocalBusy = true;
+  studioLocalUploadStatus.classList.remove('hidden');
+  studioLocalUploadStatus.textContent = '正在准备导入 PDF…';
+  try {
+    const resolvedPaths = await uploadPdfFilesToPaths(files, (label) => {
+      studioLocalUploadStatus.textContent = label;
+    });
+    if (resolvedPaths.length > 0) {
+      studioLocalUploadStatus.textContent = `正在加入 ${resolvedPaths.length} 篇参考…`;
+      await addReferencesToStudio({ paths: resolvedPaths, addedFrom: 'local' });
+    }
+  } catch (err) {
+    showToast(`导入参考 PDF 失败：${err instanceof Error ? err.message : String(err)}`, 4200);
+  } finally {
+    studioLocalBusy = false;
+    studioLocalUploadStatus.classList.add('hidden');
+    studioLocalUploadStatus.textContent = '';
+  }
+}
+
 function updateStudioCountersAndTitle(): void {
   let paperCount = 0;
+  let refOnlyCount = 0;
   let hlCount = 0;
   const chosenPapers: StudioPaperSummary[] = [];
 
   for (const p of studioPapers) {
+    if (!isStudioPaperIncludedInRun(p)) continue;
     const hls = getSelectedHighlightsForPaper(p);
-    if (hls.length > 0) {
-      paperCount += 1;
-      hlCount += hls.length;
-      chosenPapers.push(p);
-    }
+    paperCount += 1;
+    hlCount += hls.length;
+    if (hls.length === 0) refOnlyCount += 1;
+    chosenPapers.push(p);
   }
 
-  studioSelectionPill.textContent = `已选 ${paperCount} 篇 · ${hlCount} 条重点`;
+  studioSelectionPill.textContent =
+    refOnlyCount > 0
+      ? `已选 ${paperCount} 篇（含 ${refOnlyCount} 篇参考）· ${hlCount} 条重点`
+      : `已选 ${paperCount} 篇 · ${hlCount} 条重点`;
 
   if (!studioTitleTouched) {
     if (chosenPapers.length === 1) {
@@ -3201,19 +3587,19 @@ function updateStudioCountersAndTitle(): void {
           ? '一键生成结构化笔记'
           : '一键生成 PPT 与笔记';
   }
-  studioBtnGenerate.disabled = studioGenerating || hlCount === 0;
-  studioBtnAskChatAi.disabled = studioGenerating || hlCount === 0;
+  studioBtnGenerate.disabled = studioGenerating || paperCount === 0;
+  studioBtnAskChatAi.disabled = studioGenerating || paperCount === 0;
 }
 
 function renderStudioPapersList(): void {
   studioPapersList.innerHTML = '';
 
-  const visiblePapers = studioPapers.filter((p) => getFilteredHighlightsForPaper(p).length > 0);
+  const visiblePapers = studioPapers.filter((p) => isStudioPaperVisible(p));
   if (visiblePapers.length === 0) {
     studioPapersList.innerHTML = `
       <div class="empty-state">
-        暂无符合条件的文献划重点记录。<br/>
-        请先打开 PDF 文献，鼠标拖选段落后点击「高亮保存」（支持多篇 PDF 累计保存），或勾选上方「合并 Zotero 原生标注」。
+        当前尚无已划重点或已添加的文献。<br/>
+        你可以直接点击上方「<strong>从 Zotero 添加</strong>」或「<strong>从桌面 / 本地添加</strong>」纳入参考 PDF，或在阅读器中划词「高亮保存」。
       </div>
     `;
     updateStudioCountersAndTitle();
@@ -3222,16 +3608,21 @@ function renderStudioPapersList(): void {
 
   for (const p of visiblePapers) {
     const filteredHls = getFilteredHighlightsForPaper(p);
+    const isRefOnly = isStudioPaperReferenceOnly(p);
     const isPaperChecked = studioSelectedDocIds.has(p.docId);
     const selectedCount = isPaperChecked
       ? filteredHls.filter((h) => !studioExcludedHlIds.has(`${p.docId}:${h.id}`)).length
       : 0;
+    const isEffectivelySelected = isPaperChecked && (isRefOnly || selectedCount > 0);
     const isExpanded = studioExpandedDocIds.has(p.docId);
 
     const card = document.createElement('div');
-    card.className = `studio-paper-card${isPaperChecked && selectedCount > 0 ? ' selected' : ''}`;
+    card.className = `studio-paper-card${isEffectivelySelected ? ' selected' : ''}${isRefOnly ? ' is-ref-card' : ''}`;
 
     const metaParts = [p.authorShort, p.year, p.publication].filter(Boolean).join(' · ');
+    const srcOriginLabel =
+      p.addedFrom === 'zotero' ? 'Zotero 参考' : p.addedFrom === 'desktop' ? '桌面 PDF' : '本地 PDF';
+    const digestReady = Boolean(p.abstract || p.referenceExcerpt || p.zoteroNoteSnippet);
     const head = document.createElement('div');
     head.className = 'studio-paper-head';
     head.innerHTML = `
@@ -3241,11 +3632,32 @@ function renderStudioPapersList(): void {
         <div class="studio-paper-meta">
           ${p.zoteroItemKey ? '<span class="z-badge z-badge-sm">Z</span>' : ''}
           <span>${escapeHtml(metaParts || p.fileName)}</span>
-          <span class="folder-tag">${selectedCount}/${filteredHls.length} 条重点</span>
+          ${
+            isRefOnly
+              ? `<span class="studio-ref-tag">参考对比 · ${srcOriginLabel}</span>${
+                  digestReady
+                    ? '<span class="studio-ref-tag studio-ref-tag-ok">含摘要/要点</span>'
+                    : p.sourcePath
+                      ? '<span class="folder-tag">生成时自动提取摘要与原图</span>'
+                      : '<span class="folder-tag">仅元数据</span>'
+                }`
+              : `<span class="folder-tag">${selectedCount}/${filteredHls.length} 条重点</span>${
+                  p.isReferenceAdded ? '<span class="studio-ref-tag">参考补充</span>' : ''
+                }`
+          }
           ${p.zoteroAnnotationCount > 0 && studioIncludeZotero.checked ? `<span class="folder-tag folder-tag-dl">含 Zotero 标注 ${p.zoteroAnnotationCount}</span>` : ''}
         </div>
       </div>
-      <button type="button" class="mini-btn act-expand">${isExpanded ? '收起 ▴' : '展开明细 ▾'}</button>
+      <div class="studio-paper-head-actions">
+        <button type="button" class="mini-btn act-expand">${
+          isExpanded ? '收起 ▴' : isRefOnly ? '摘要/备注 ▾' : '展开明细 ▾'
+        }</button>
+        ${
+          p.isReferenceAdded
+            ? '<button type="button" class="studio-remove-ref-btn act-remove-ref" title="从参考列表移除">✕</button>'
+            : ''
+        }
+      </div>
     `;
 
     const cb = head.querySelector<HTMLInputElement>('.studio-paper-cb')!;
@@ -3253,9 +3665,11 @@ function renderStudioPapersList(): void {
       if (checked) {
         studioSelectedDocIds.add(p.docId);
         // Re-enable all highlights of this paper if all were previously excluded
-        const allExcluded = filteredHls.every((h) => studioExcludedHlIds.has(`${p.docId}:${h.id}`));
-        if (allExcluded) {
-          for (const h of filteredHls) studioExcludedHlIds.delete(`${p.docId}:${h.id}`);
+        if (filteredHls.length > 0) {
+          const allExcluded = filteredHls.every((h) => studioExcludedHlIds.has(`${p.docId}:${h.id}`));
+          if (allExcluded) {
+            for (const h of filteredHls) studioExcludedHlIds.delete(`${p.docId}:${h.id}`);
+          }
         }
       } else {
         studioSelectedDocIds.delete(p.docId);
@@ -3272,6 +3686,11 @@ function renderStudioPapersList(): void {
       renderStudioPapersList();
     });
 
+    head.querySelector('.act-remove-ref')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void removeStudioReferencePaper(p);
+    });
+
     head.addEventListener('click', () => {
       togglePaper(!isPaperChecked);
     });
@@ -3279,36 +3698,86 @@ function renderStudioPapersList(): void {
     card.appendChild(head);
 
     if (isExpanded) {
-      const hlListEl = document.createElement('div');
-      hlListEl.className = 'studio-paper-hl-list';
-      for (const h of filteredHls) {
-        const key = `${p.docId}:${h.id}`;
-        const hChecked = isPaperChecked && !studioExcludedHlIds.has(key);
-        const row = document.createElement('label');
-        row.className = 'studio-hl-item';
-        row.dataset.color = h.color;
-        const primaryText = (h.translatedText || h.cleanedText || '').trim();
-        const snippet = primaryText.length > 110 ? `${primaryText.slice(0, 110)}…` : primaryText;
-        row.innerHTML = `
-          <input type="checkbox" ${hChecked ? 'checked' : ''} />
-          <div class="studio-hl-text">
-            <div><strong>[P.${h.pageNum} · ${STUDIO_COLOR_LABEL[h.color]}]</strong> ${escapeHtml(snippet)}</div>
-            ${h.comment ? `<div class="studio-hl-sub">💡 批注：${escapeHtml(h.comment)}</div>` : ''}
+      if (isRefOnly) {
+        const refBox = document.createElement('div');
+        refBox.className = 'studio-ref-detail-box';
+        const previewDigest = p.abstract || p.zoteroNoteSnippet || p.referenceExcerpt || '';
+        refBox.innerHTML = `
+          <div class="studio-ref-note-row">
+            <input type="text" class="studio-ref-note-input" value="${escapeHtml(p.referenceRoleNote || '')}" placeholder="备注这篇参考文献的用途（可选，如：作为传统溶剂基线对照 / 机理背景参考）" />
+            <button type="button" class="mini-btn act-save-role">保存备注</button>
+            ${
+              p.sourcePath && !previewDigest
+                ? '<button type="button" class="mini-btn mini-btn-accent act-parse-ref">🔍 解析摘要</button>'
+                : ''
+            }
           </div>
+          <div class="studio-ref-digest-text">${
+            previewDigest
+              ? escapeHtml(previewDigest.slice(0, 560) + (previewDigest.length > 560 ? '…' : ''))
+              : p.sourcePath
+                ? '尚未提取 PDF 正文摘要。点击「解析摘要」或在生成 PPT 时将自动提取论文摘要、封面与正文原图。'
+                : '该 Zotero 条目无本地 PDF 且未填写摘要，PPT 将基于文献标题、作者、期刊及标签纳入对比与参考文献页。'
+          }</div>
         `;
-        row.querySelector<HTMLInputElement>('input')?.addEventListener('change', (ev) => {
-          const checked = (ev.currentTarget as HTMLInputElement).checked;
-          if (checked) {
-            studioSelectedDocIds.add(p.docId);
-            studioExcludedHlIds.delete(key);
-          } else {
-            studioExcludedHlIds.add(key);
-          }
-          renderStudioPapersList();
+        const noteInput = refBox.querySelector<HTMLInputElement>('.studio-ref-note-input')!;
+        refBox.querySelector('.act-save-role')?.addEventListener('click', () => {
+          void saveStudioReferenceRoleNote(p, noteInput.value);
         });
-        hlListEl.appendChild(row);
+        noteInput.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            void saveStudioReferenceRoleNote(p, noteInput.value);
+          }
+        });
+        noteInput.addEventListener('blur', () => {
+          void saveStudioReferenceRoleNote(p, noteInput.value);
+        });
+        refBox.querySelector('.act-parse-ref')?.addEventListener('click', async (ev) => {
+          const btn = ev.currentTarget as HTMLButtonElement;
+          btn.disabled = true;
+          btn.textContent = '解析中…';
+          try {
+            await extractVisualsForStudioPapers([p], () => {}, { extractDigestOnlyIfMissing: true });
+            renderStudioPapersList();
+            showToast('已完成 PDF 摘要与首页解析');
+          } finally {
+            btn.disabled = false;
+          }
+        });
+        card.appendChild(refBox);
+      } else {
+        const hlListEl = document.createElement('div');
+        hlListEl.className = 'studio-paper-hl-list';
+        for (const h of filteredHls) {
+          const key = `${p.docId}:${h.id}`;
+          const hChecked = isPaperChecked && !studioExcludedHlIds.has(key);
+          const row = document.createElement('label');
+          row.className = 'studio-hl-item';
+          row.dataset.color = h.color;
+          const primaryText = (h.translatedText || h.cleanedText || '').trim();
+          const snippet = primaryText.length > 110 ? `${primaryText.slice(0, 110)}…` : primaryText;
+          row.innerHTML = `
+            <input type="checkbox" ${hChecked ? 'checked' : ''} />
+            <div class="studio-hl-text">
+              <div><strong>[P.${h.pageNum} · ${STUDIO_COLOR_LABEL[h.color]}]</strong> ${escapeHtml(snippet)}</div>
+              ${h.comment ? `<div class="studio-hl-sub">💡 批注：${escapeHtml(h.comment)}</div>` : ''}
+            </div>
+          `;
+          row.querySelector<HTMLInputElement>('input')?.addEventListener('change', (ev) => {
+            const checked = (ev.currentTarget as HTMLInputElement).checked;
+            if (checked) {
+              studioSelectedDocIds.add(p.docId);
+              studioExcludedHlIds.delete(key);
+            } else {
+              studioExcludedHlIds.add(key);
+            }
+            renderStudioPapersList();
+          });
+          hlListEl.appendChild(row);
+        }
+        card.appendChild(hlListEl);
       }
-      card.appendChild(hlListEl);
     }
 
     studioPapersList.appendChild(card);
@@ -3318,10 +3787,11 @@ function renderStudioPapersList(): void {
 }
 
 async function refreshStudioData(resetSelection = false): Promise<void> {
-  studioPapersList.innerHTML = '<div class="empty-state">正在扫描多篇文献划重点与 Zotero 标注…</div>';
+  studioPapersList.innerHTML = '<div class="empty-state">正在扫描多篇文献划重点、Zotero 标注与参考补充文献…</div>';
   try {
     const res = await callToolJson<{
       papers: StudioPaperSummary[];
+      localPdfs?: LocalQuickPdfEntry[];
       defaultExportDir: string;
       lastPresenter: string;
       hasLlmConfigured: boolean;
@@ -3332,6 +3802,7 @@ async function refreshStudioData(resetSelection = false): Promise<void> {
     });
 
     studioPapers = res.papers || [];
+    if (Array.isArray(res.localPdfs)) localPdfs = res.localPdfs;
     highlightedPaperCount = studioPapers.filter((p) => p.pluginHighlightCount > 0).length;
     studioDefaultExportDir = res.defaultExportDir || '';
     studioHasLlm = Boolean(res.hasLlmConfigured);
@@ -3355,9 +3826,13 @@ async function refreshStudioData(resetSelection = false): Promise<void> {
     if (resetSelection || studioSelectedDocIds.size === 0) {
       studioSelectedDocIds.clear();
       studioExcludedHlIds.clear();
-      // Prefer papers with plugin highlights; if none, fall back to Zotero-annotated papers
+      // Select papers with plugin highlights + user-added Studio references; fall back to Zotero-annotated papers
       const pluginPapers = studioPapers.filter((p) => p.pluginHighlightCount > 0);
-      const initialPool = pluginPapers.length > 0 ? pluginPapers : studioPapers.slice(0, 6);
+      const addedRefs = studioPapers.filter((p) => p.isReferenceAdded);
+      const initialPool =
+        pluginPapers.length > 0 || addedRefs.length > 0
+          ? [...pluginPapers, ...addedRefs]
+          : studioPapers.slice(0, 6);
       for (const p of initialPool) {
         studioSelectedDocIds.add(p.docId);
       }
@@ -3369,13 +3844,20 @@ async function refreshStudioData(resetSelection = false): Promise<void> {
 
     updateTopbarAndRibbon();
     renderStudioPapersList();
+    if (studioPickerMode === 'zotero') renderStudioZoteroPickerList();
+    if (studioPickerMode === 'local') renderStudioLocalPickerList();
   } catch (err) {
-    studioPapersList.innerHTML = `<div class="empty-state">加载文献高亮列表失败：${escapeHtml(err instanceof Error ? err.message : String(err))}</div>`;
+    studioPapersList.innerHTML = `<div class="empty-state">加载文献列表失败：${escapeHtml(err instanceof Error ? err.message : String(err))}</div>`;
   }
 }
 
 function openStudioModal(): void {
   studioTitleTouched = false;
+  studioPickerMode = 'none';
+  studioZoteroPicker.classList.add('hidden');
+  studioLocalPicker.classList.add('hidden');
+  studioBtnAddZotero.classList.remove('active');
+  studioBtnAddLocal.classList.remove('active');
   switchStudioTab('papers');
   studioBackdrop.classList.remove('hidden');
   void refreshStudioData(true);
@@ -3437,17 +3919,21 @@ function collectStudioSelectionPayload() {
     zoteroItemKey?: string;
     highlightIds: string[];
     includeZoteroAnnotations: boolean;
+    allowNoHighlights?: boolean;
   }> = [];
 
   for (const p of studioPapers) {
+    if (!isStudioPaperIncludedInRun(p)) continue;
     const hls = getSelectedHighlightsForPaper(p);
-    if (hls.length === 0) continue;
+    const isRefOnly = isStudioPaperReferenceOnly(p);
+    if (hls.length === 0 && !isRefOnly) continue;
     papersPayload.push({
       docId: p.docId,
       sourcePath: p.sourcePath,
       zoteroItemKey: p.zoteroItemKey,
       highlightIds: hls.map((h) => h.id),
       includeZoteroAnnotations: studioIncludeZotero.checked,
+      allowNoHighlights: isRefOnly ? true : undefined,
     });
   }
   return papersPayload;
@@ -3833,17 +4319,126 @@ async function streamPdfBytesSilent(binaryToken: string, totalBytes: number): Pr
   return offset === totalBytes ? out : out.subarray(0, offset);
 }
 
+async function extractPdfPageTextClean(targetDoc: pdfjsLib.PDFDocumentProxy, pageNum: number): Promise<string> {
+  try {
+    const page = await targetDoc.getPage(pageNum);
+    const tc = await page.getTextContent();
+    const raw = (tc.items as Array<{ str?: string; hasEOL?: boolean }>)
+      .map((it) => (it.str || '') + (it.hasEOL ? '\n' : ' '))
+      .join('');
+    return quickCleanPdfText(raw);
+  } catch {
+    return '';
+  }
+}
+
+async function extractPdfDigest(targetDoc: pdfjsLib.PDFDocumentProxy): Promise<{
+  title?: string;
+  abstract?: string;
+  snippet?: string;
+  doi?: string;
+  year?: string;
+}> {
+  let metaTitle = '';
+  try {
+    const meta = await targetDoc.getMetadata();
+    const info = (meta?.info || {}) as Record<string, unknown>;
+    const rawT = typeof info.Title === 'string' ? info.Title.replace(/\s+/g, ' ').trim() : '';
+    if (
+      rawT.length >= 12 &&
+      rawT.length <= 240 &&
+      !/^(untitled|microsoft word|powerpoint|document|slide|page|arxiv|doi|http)/i.test(rawT) &&
+      !/\.pdf$/i.test(rawT)
+    ) {
+      metaTitle = rawT;
+    }
+  } catch {
+    // ignore metadata errors
+  }
+
+  const p1Text = await extractPdfPageTextClean(targetDoc, 1);
+  const p2Text = targetDoc.numPages >= 2 ? await extractPdfPageTextClean(targetDoc, 2) : '';
+  const leadText = `${p1Text}\n${p2Text}`.trim();
+
+  // Extract DOI
+  const doiMatch = leadText.match(/\b(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)\b/);
+  const doi = doiMatch ? doiMatch[1].replace(/[.,;)\]]+$/, '') : undefined;
+
+  // Extract publication year from P.1 header/footer/copyright
+  const yearMatch = p1Text.match(/\b(20(?:0[0-9]|1[0-9]|2[0-9]))\b/);
+  const year = yearMatch ? yearMatch[1] : undefined;
+
+  // Extract Abstract / Summary paragraph cleanly
+  let abstract = '';
+  const absMatch = leadText.match(
+    /(?:^|\n|\s)(?:ABSTRACT|Abstract|SUMMARY|Summary|摘\s*要)\s*[:：.\-—]?\s*([\s\S]{90,1400}?)(?=\n?\s*(?:Keywords?|KEYWORDS?|Index Terms|Introduction|INTRODUCTION|1\.\s+Introduction|1\s+Introduction|Main|MAIN|关键词|引\s*言)\b|$)/,
+  );
+  if (absMatch && absMatch[1]) {
+    abstract = absMatch[1].replace(/\s+/g, ' ').trim().slice(0, 1100);
+  } else {
+    // Nature / Science / Joule papers often place an unlabelled bold abstract right on Page 1
+    const cleanP1 = p1Text.replace(/\s+/g, ' ').trim();
+    const sentences = cleanP1
+      .split(/(?<=[.!?。！？])\s+/)
+      .map((s) => s.trim())
+      .filter(
+        (s) =>
+          s.length >= 45 &&
+          !/^(received|accepted|published|correspondence|©|copyright|check for updates|nature |joule |science |vol\.|article|open access|http|doi:)/i.test(
+            s,
+          ),
+      );
+    if (sentences.length > 0) {
+      abstract = sentences.slice(0, 4).join(' ').slice(0, 1000);
+    }
+  }
+
+  // Extract Conclusion / Discussion / Key Results excerpt
+  let snippet = '';
+  const tailPages: number[] = [];
+  if (targetDoc.numPages >= 3) {
+    const startTail = Math.max(2, targetDoc.numPages - 3);
+    for (let pg = targetDoc.numPages; pg >= startTail; pg--) tailPages.push(pg);
+  }
+  for (const pg of tailPages) {
+    const t = await extractPdfPageTextClean(targetDoc, pg);
+    const concMatch = t.match(
+      /(?:^|\n|\s)(?:\d+\.?\s*)?(?:Conclusions?|CONCLUSIONS?|Discussion|DISCUSSION|Summary|SUMMARY|结\s*论|总\s*结)\s*[:：.\-—]?\s*([\s\S]{80,1200}?)(?=\n?\s*(?:Acknowledgements?|ACKNOWLEDGMENTS?|References|REFERENCES|Methods|METHODS|Author Contributions|Data Availability|Competing Interests|致\s*谢|参考文献)\b|$)/,
+    );
+    if (concMatch && concMatch[1]) {
+      snippet = concMatch[1].replace(/\s+/g, ' ').trim().slice(0, 1200);
+      break;
+    }
+  }
+  if (!snippet && p2Text) {
+    const cleanP2 = p2Text.replace(/\s+/g, ' ').trim();
+    if (cleanP2.length >= 80) {
+      snippet = cleanP2.slice(0, 950);
+    }
+  }
+
+  return {
+    title: metaTitle || undefined,
+    abstract: abstract || undefined,
+    snippet: snippet || undefined,
+    doi,
+    year,
+  };
+}
+
 async function extractVisualsForStudioPapers(
   selectedPapers: StudioPaperSummary[],
   onStatus: (msg: string) => void,
+  opts: { extractDigestOnlyIfMissing?: boolean } = {},
 ): Promise<void> {
   for (const [idx, paper] of selectedPapers.entries()) {
     const needCover = !paper.hasCoverVisual;
-    const needFigures = (paper.figureCount ?? 0) === 0;
-    if (!needCover && !needFigures) continue;
+    const needFigures = !opts.extractDigestOnlyIfMissing && (paper.figureCount ?? 0) === 0;
+    const needDigest = Boolean(paper.sourcePath && !paper.abstract && !paper.referenceExcerpt);
+    if (!needCover && !needFigures && !needDigest) continue;
     if (!paper.sourcePath) continue;
 
-    onStatus(`正在提取文献 [${idx + 1}/${selectedPapers.length}] 真实首页与原文图表…`);
+    onStatus(`正在提取文献 [${idx + 1}/${selectedPapers.length}] 真实首页、摘要与原文图表…`);
 
     let tempTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
     let targetDoc: pdfjsLib.PDFDocumentProxy | null = null;
@@ -3870,6 +4465,35 @@ async function extractVisualsForStudioPapers(
       }
 
       if (!targetDoc) continue;
+
+      // 0. Auto-extract PDF Title / Abstract / Conclusion / DOI / Year for reference PDFs lacking Zotero abstract
+      if (needDigest) {
+        try {
+          const digest = await extractPdfDigest(targetDoc);
+          if (digest.abstract || digest.snippet || digest.title || digest.doi || digest.year) {
+            await callToolJson('reader_studio_update_reference', {
+              docId: paper.docId,
+              sourcePath: paper.sourcePath,
+              fileName: paper.fileName,
+              zoteroItemKey: paper.zoteroItemKey || null,
+              extractedTitle: digest.title || null,
+              extractedAbstract: digest.abstract || null,
+              extractedSnippet: digest.snippet || null,
+              extractedDoi: digest.doi || null,
+              extractedYear: digest.year || null,
+            });
+            if (digest.abstract && !paper.abstract) paper.abstract = digest.abstract;
+            if (digest.snippet && !paper.referenceExcerpt) paper.referenceExcerpt = digest.snippet;
+            if (digest.doi && !paper.doi) paper.doi = digest.doi;
+            if (digest.year && !paper.year) paper.year = digest.year;
+            if (digest.title && paper.title === paper.fileName.replace(/\.pdf$/i, '')) {
+              paper.title = digest.title;
+            }
+          }
+        } catch {
+          // non-fatal digest fallback
+        }
+      }
 
       // 1. Real PDF Page 1 Cover
       if (needCover) {
@@ -3974,7 +4598,7 @@ async function runStudioGenerate(): Promise<void> {
   if (studioGenerating) return;
   const papersPayload = collectStudioSelectionPayload();
   if (papersPayload.length === 0) {
-    showToast('请至少勾选 1 篇包含重点标注的文献');
+    showToast('请至少勾选 1 篇文献（或点击上方从 Zotero / 桌面添加参考文献）');
     switchStudioTab('papers');
     return;
   }
@@ -3985,13 +4609,18 @@ async function runStudioGenerate(): Promise<void> {
 
   try {
     const mode = studioOutputMode.value as ReportOutputMode;
-    if (studioIncludeVisuals.checked && (mode === 'both' || mode === 'ppt')) {
-      const selectedSummaries = studioPapers.filter((p) =>
-        papersPayload.some((sel) => sel.docId === p.docId),
+    const selectedSummaries = studioPapers.filter((p) =>
+      papersPayload.some((sel) => sel.docId === p.docId),
+    );
+    const needAnyDigest = selectedSummaries.some((p) => p.sourcePath && !p.abstract && !p.referenceExcerpt);
+    if ((studioIncludeVisuals.checked && (mode === 'both' || mode === 'ppt')) || needAnyDigest) {
+      await extractVisualsForStudioPapers(
+        selectedSummaries,
+        (msg) => {
+          studioBtnGenerate.textContent = msg;
+        },
+        { extractDigestOnlyIfMissing: !(studioIncludeVisuals.checked && (mode === 'both' || mode === 'ppt')) },
       );
-      await extractVisualsForStudioPapers(selectedSummaries, (msg) => {
-        studioBtnGenerate.textContent = msg;
-      });
     }
 
     studioBtnGenerate.textContent = studioUseLlm.checked ? '正在大模型提炼并排版…' : '正在生成 PPT 与笔记…';
@@ -4030,15 +4659,21 @@ async function runStudioGenerate(): Promise<void> {
 
 async function sendStudioToChatAi(): Promise<void> {
   const chosenPapers = studioPapers
-    .map((p) => ({ paper: p, hls: getSelectedHighlightsForPaper(p) }))
-    .filter((x) => x.hls.length > 0);
+    .filter((p) => isStudioPaperIncludedInRun(p))
+    .map((p) => ({
+      paper: p,
+      hls: getSelectedHighlightsForPaper(p),
+      isRefOnly: isStudioPaperReferenceOnly(p),
+    }))
+    .filter((x) => x.hls.length > 0 || x.isRefOnly);
   if (chosenPapers.length === 0) {
-    showToast('请先勾选至少 1 篇包含重点标注的文献');
+    showToast('请先勾选至少 1 篇文献（或点击上方从 Zotero / 桌面添加参考文献）');
     return;
   }
 
-  // Pre-extract real PDF Page 1 + original figures so AI-generated PPT also embeds crisp paper visuals!
-  if (studioIncludeVisuals.checked && studioOutputMode.value !== 'notes') {
+  // Pre-extract real PDF Page 1 + original figures + reference PDF digest so AI-generated PPT is rich & visual!
+  const needAnyDigest = chosenPapers.some((x) => x.paper.sourcePath && !x.paper.abstract && !x.paper.referenceExcerpt);
+  if ((studioIncludeVisuals.checked && studioOutputMode.value !== 'notes') || needAnyDigest) {
     studioBtnAskChatAi.disabled = true;
     const origText = studioBtnAskChatAi.textContent;
     try {
@@ -4047,6 +4682,7 @@ async function sendStudioToChatAi(): Promise<void> {
         (msg) => {
           studioBtnAskChatAi.textContent = msg;
         },
+        { extractDigestOnlyIfMissing: !(studioIncludeVisuals.checked && studioOutputMode.value !== 'notes') },
       );
     } finally {
       studioBtnAskChatAi.textContent = origText;
@@ -4069,25 +4705,35 @@ async function sendStudioToChatAi(): Promise<void> {
         : 'zh (中文精炼)';
   const modeLabel = studioOutputMode.value;
 
-  const paperBlocks = chosenPapers.map(({ paper: p, hls }, idx) => {
+  const paperBlocks = chosenPapers.map(({ paper: p, hls, isRefOnly }, idx) => {
+    const headerTag = isRefOnly ? '[参考补充文献] ' : '';
+    const baseLines = [
+      `### 文献 [${idx + 1}] ${headerTag}${p.title}`,
+      `- docId: ${p.docId}${p.zoteroItemKey ? ` | Zotero Key: ${p.zoteroItemKey}` : ''}${p.sourcePath ? ` | path: ${p.sourcePath}` : ''}`,
+      `- 作者/年份/期刊：${[p.authorShort, p.year, p.publication].filter(Boolean).join(' · ') || '—'}${p.doi ? ` | DOI: ${p.doi}` : ''}`,
+      p.referenceRoleNote ? `- 参考定位说明：${p.referenceRoleNote}` : null,
+    ].filter((x): x is string => Boolean(x));
+
+    if (isRefOnly) {
+      if (p.abstract) baseLines.push(`- 文献摘要：${p.abstract.slice(0, 850)}`);
+      if (p.zoteroNoteSnippet) baseLines.push(`- Zotero 笔记：${p.zoteroNoteSnippet.slice(0, 500)}`);
+      if (p.referenceExcerpt) baseLines.push(`- PDF 正文要点摘录：${p.referenceExcerpt.slice(0, 850)}`);
+      return baseLines.join('\n');
+    }
+
     const hlText = hls
       .map(
         (h, hi) =>
           `  ${hi + 1}. [P.${h.pageNum} · ${STUDIO_COLOR_LABEL[h.color]}]\n     原文：${h.cleanedText}\n     译文：${h.translatedText || '—'}${h.comment ? `\n     个人批注：${h.comment}` : ''}`,
       )
       .join('\n');
-    return [
-      `### 文献 [${idx + 1}] ${p.title}`,
-      `- docId: ${p.docId}${p.zoteroItemKey ? ` | Zotero Key: ${p.zoteroItemKey}` : ''}`,
-      `- 作者/年份/期刊：${[p.authorShort, p.year, p.publication].filter(Boolean).join(' · ') || '—'}${p.doi ? ` | DOI: ${p.doi}` : ''}`,
-      `- 选中重点（${hls.length} 条）：`,
-      hlText,
-    ].join('\n');
+    baseLines.push(`- 选中重点（${hls.length} 条）：`, hlText);
+    return baseLines.join('\n');
   });
 
   const prompt = [
     '[多文献组会PPT与笔记]',
-    `请根据以下我从 ${chosenPapers.length} 篇文献 PDF 中划重点的内容，深度提炼核心创新点、跨文献横向对比矩阵与组会讨论问题，然后调用 translator_generate_meeting_ppt（传入你提炼好的 customPlan 与结构化笔记）直接为我生成可编辑组会汇报 PPT (.pptx) 与结构化精读笔记 (.md)：`,
+    `请根据以下我选择的 ${chosenPapers.length} 篇文献（包含精读划重点与补充参考文献），深度提炼核心创新点、跨文献横向对比矩阵与组会讨论问题，然后调用 translator_generate_meeting_ppt（传入 docIds 与你提炼好的 customPlan 和结构化笔记）直接为我生成可编辑组会汇报 PPT (.pptx) 与结构化精读笔记 (.md)：`,
     '',
     `- 汇报标题：${studioTitleInput.value.trim() || '多篇文献精读组会汇报'}`,
     studioSubtitleInput.value.trim() ? `- 副标题：${studioSubtitleInput.value.trim()}` : null,
@@ -4110,7 +4756,7 @@ async function sendStudioToChatAi(): Promise<void> {
 
   await app.sendMessage({ role: 'user', content: [{ type: 'text', text: prompt }] });
   studioBackdrop.classList.add('hidden');
-  showToast('已将多篇文献划重点发给对话 AI，正在为你深度策划并制作组会 PPT！', 4000);
+  showToast('已将多篇文献与参考资料发给对话 AI，正在为你深度策划并制作组会 PPT！', 4000);
 }
 
 // ---------------------------------------------------------------------------
@@ -4279,16 +4925,19 @@ async function openPastedPaths(raw: string): Promise<boolean> {
   return true;
 }
 
-async function importLocalFiles(files: FileList | File[]): Promise<void> {
+async function uploadPdfFilesToPaths(
+  files: FileList | File[],
+  onProgress?: (label: string, pct: number) => void,
+): Promise<string[]> {
   const pdfs = Array.from(files).filter(
     (f) => f.name.toLowerCase().endsWith('.pdf') || f.type === 'application/pdf',
   );
   if (pdfs.length === 0) {
     showToast('请选择或拖入 .pdf 格式的文献文件');
-    return;
+    return [];
   }
 
-  // Fast-path: if Electron webview exposes real local file.path, open directly with zero upload!
+  // Fast-path: if Electron webview exposes real local file.path, use directly with zero upload!
   const directPaths: string[] = [];
   const uploadQueue: File[] = [];
   for (const file of pdfs) {
@@ -4301,52 +4950,72 @@ async function importLocalFiles(files: FileList | File[]): Promise<void> {
   }
 
   const resolvedPaths: string[] = [...directPaths];
+  if (uploadQueue.length > 0) {
+    const CHUNK_SIZE = 420 * 1024;
+    for (const [fileIdx, file] of uploadQueue.entries()) {
+      const labelPrefix = uploadQueue.length > 1 ? `[${fileIdx + 1}/${uploadQueue.length}] ` : '';
+      onProgress?.(`${labelPrefix}正在读取 ${file.name}…`, 5);
+      const buf = new Uint8Array(await file.arrayBuffer());
+      if (buf.length === 0) {
+        throw new Error(`文件为空：${file.name}`);
+      }
+      const totalChunks = Math.max(1, Math.ceil(buf.length / CHUNK_SIZE));
+      let uploadId: string | undefined;
+      for (let i = 0; i < totalChunks; i++) {
+        const pct = Math.min(99, Math.round(((i + 0.5) / totalChunks) * 100));
+        onProgress?.(`${labelPrefix}正在导入 ${file.name}… ${pct}%`, pct);
+        const slice = buf.subarray(i * CHUNK_SIZE, Math.min(buf.length, (i + 1) * CHUNK_SIZE));
+        const res = await callToolJson<{ done: boolean; uploadId: string; path?: string }>(
+          'reader_upload_pdf',
+          {
+            uploadId,
+            fileName: file.name,
+            chunkBase64: uint8ArrayToBase64(slice),
+            chunkIndex: i,
+            totalChunks,
+          },
+        );
+        uploadId = res.uploadId;
+        if (res.done && res.path) resolvedPaths.push(res.path);
+      }
+    }
+  }
+  return resolvedPaths;
+}
+
+async function importLocalFiles(files: FileList | File[]): Promise<void> {
+  const pdfs = Array.from(files).filter(
+    (f) => f.name.toLowerCase().endsWith('.pdf') || f.type === 'application/pdf',
+  );
+  if (pdfs.length === 0) {
+    showToast('请选择或拖入 .pdf 格式的文献文件');
+    return;
+  }
+
+  const hasUpload = pdfs.some((file) => {
+    const nativePath = (file as File & { path?: string }).path;
+    return !(typeof nativePath === 'string' && nativePath.trim().toLowerCase().endsWith('.pdf'));
+  });
   const hadDocBefore = Boolean(currentDoc);
 
-  if (uploadQueue.length > 0) {
+  if (hasUpload) {
     welcomeView.classList.add('hidden');
     pagesContainer.classList.add('hidden');
     loadingView.classList.remove('hidden');
+  }
 
-    const CHUNK_SIZE = 420 * 1024;
-    try {
-      for (const [fileIdx, file] of uploadQueue.entries()) {
-        const labelPrefix = uploadQueue.length > 1 ? `[${fileIdx + 1}/${uploadQueue.length}] ` : '';
-        setLoadingProgress(`${labelPrefix}正在读取 ${file.name}…`, 5);
-        const buf = new Uint8Array(await file.arrayBuffer());
-        if (buf.length === 0) {
-          throw new Error(`文件为空：${file.name}`);
-        }
-        const totalChunks = Math.max(1, Math.ceil(buf.length / CHUNK_SIZE));
-        let uploadId: string | undefined;
-        for (let i = 0; i < totalChunks; i++) {
-          const pct = Math.min(99, Math.round(((i + 0.5) / totalChunks) * 100));
-          setLoadingProgress(`${labelPrefix}正在导入 ${file.name}… ${pct}%`, pct);
-          const slice = buf.subarray(i * CHUNK_SIZE, Math.min(buf.length, (i + 1) * CHUNK_SIZE));
-          const res = await callToolJson<{ done: boolean; uploadId: string; path?: string }>(
-            'reader_upload_pdf',
-            {
-              uploadId,
-              fileName: file.name,
-              chunkBase64: uint8ArrayToBase64(slice),
-              chunkIndex: i,
-              totalChunks,
-            },
-          );
-          uploadId = res.uploadId;
-          if (res.done && res.path) resolvedPaths.push(res.path);
-        }
-      }
-    } catch (err) {
-      loadingView.classList.add('hidden');
-      if (hadDocBefore) {
-        pagesContainer.classList.remove('hidden');
-      } else {
-        showWelcomeView();
-      }
-      showToast(`导入 PDF 失败：${err instanceof Error ? err.message : String(err)}`, 4500);
-      return;
+  let resolvedPaths: string[] = [];
+  try {
+    resolvedPaths = await uploadPdfFilesToPaths(pdfs, (label, pct) => setLoadingProgress(label, pct));
+  } catch (err) {
+    loadingView.classList.add('hidden');
+    if (hadDocBefore) {
+      pagesContainer.classList.remove('hidden');
+    } else {
+      showWelcomeView();
     }
+    showToast(`导入 PDF 失败：${err instanceof Error ? err.message : String(err)}`, 4500);
+    return;
   }
 
   if (resolvedPaths.length > 0) {
@@ -4651,6 +5320,53 @@ function bindEvents(): void {
   });
   studioIncludeZotero.addEventListener('change', () => {
     void refreshStudioData(false);
+  });
+
+  // Add More Reference Papers Pickers (Zotero / Desktop & Local PDFs)
+  studioBtnAddZotero.addEventListener('click', () => setStudioPickerMode('zotero'));
+  studioBtnAddLocal.addEventListener('click', () => setStudioPickerMode('local'));
+  studioZClose.addEventListener('click', () => setStudioPickerMode('none'));
+  studioLocalClose.addEventListener('click', () => setStudioPickerMode('none'));
+
+  studioZSearch.addEventListener('input', () => {
+    if (studioZoteroSearchTimer !== null) window.clearTimeout(studioZoteroSearchTimer);
+    studioZoteroSearchTimer = window.setTimeout(() => void refreshStudioZoteroPicker(), 180);
+  });
+  studioZCollection.addEventListener('change', () => void refreshStudioZoteroPicker());
+  studioZPdfOnly.addEventListener('change', () => void refreshStudioZoteroPicker());
+  studioZConfirm.addEventListener('click', async () => {
+    const keys = Array.from(studioZoteroPendingKeys);
+    if (keys.length === 0) return;
+    studioZoteroPendingKeys.clear();
+    updateStudioZConfirmBtn();
+    await addReferencesToStudio({ zoteroKeys: keys, addedFrom: 'zotero' });
+  });
+
+  studioLocalRefresh.addEventListener('click', () => void refreshStudioLocalQuickList(false));
+  studioLocalNativePick.addEventListener('click', () => void pickLocalPdfsForStudio());
+  studioLocalWebPick.addEventListener('click', () => {
+    studioFileInput.value = '';
+    studioFileInput.click();
+  });
+  studioFileInput.addEventListener('change', () => {
+    if (studioFileInput.files?.length) {
+      void addLocalFilesToStudio(studioFileInput.files);
+    }
+  });
+  const submitStudioLocalPath = async () => {
+    const raw = studioLocalPathInput.value.trim();
+    if (!raw) return;
+    const candidates = extractPathsFromText(raw);
+    const list = candidates.length > 0 ? candidates : [raw];
+    studioLocalPathInput.value = '';
+    await addReferencesToStudio({ paths: list, addedFrom: 'local' });
+  };
+  studioLocalPathAdd.addEventListener('click', () => void submitStudioLocalPath());
+  studioLocalPathInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void submitStudioLocalPath();
+    }
   });
   studioColorFilters.querySelectorAll<HTMLButtonElement>('.studio-color-chip').forEach((chip) => {
     chip.addEventListener('click', () => {
@@ -5088,10 +5804,22 @@ function bindEvents(): void {
 
   // Global Full-App Drag & Drop PDF (supports Files, Electron file.path, text/uri-list & local path text)
   let dragDepth = 0;
+  const dropTitleEl = dropOverlay.querySelector<HTMLElement>('.drop-title');
+  const dropSubEl = dropOverlay.querySelector<HTMLElement>('.drop-sub');
   window.addEventListener('dragenter', (e) => {
     if (!hasExternalDragFiles(e.dataTransfer)) return;
     e.preventDefault();
     dragDepth++;
+    const inStudio = !studioBackdrop.classList.contains('hidden');
+    if (dropTitleEl && dropSubEl) {
+      if (inStudio) {
+        dropTitleEl.textContent = '松开鼠标添加为组会 PPT 参考文献';
+        dropSubEl.textContent = '支持一次拖入多篇桌面 PDF · 自动提取摘要、封面与原图并纳入 PPT 对比';
+      } else {
+        dropTitleEl.textContent = '松开鼠标导入 PDF 文献';
+        dropSubEl.textContent = '支持一次拖入多篇 · 自动匹配本地 Zotero 元数据并开启划词翻译';
+      }
+    }
     dropOverlay.classList.remove('hidden');
   });
   window.addEventListener('dragover', (e) => {
@@ -5123,6 +5851,16 @@ function bindEvents(): void {
     }
     dragDepth = 0;
     dropOverlay.classList.add('hidden');
+
+    const inStudio = !studioBackdrop.classList.contains('hidden');
+    if (inStudio) {
+      if (hasFiles) {
+        void addLocalFilesToStudio(dt.files);
+      } else if (extractedPaths.length > 0) {
+        void addReferencesToStudio({ paths: extractedPaths, addedFrom: 'desktop' });
+      }
+      return;
+    }
 
     if (hasFiles) {
       void importLocalFiles(dt.files);

@@ -50,7 +50,7 @@ import type {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const APP_URI = `ui://zotero-pdf-translator/app-v${APP_VERSION}.html`;
 const LEGACY_APP_URI = 'ui://zotero-pdf-translator/app.html';
 const DEFAULT_CHUNK_BYTES = 512 * 1024;
@@ -578,14 +578,16 @@ server.registerTool(
     const settings = store.getSettings();
     const includeZotero = args?.includeZoteroAnnotations !== false;
     const allPapers = collectStudioPapers(store, zotero, settings, {
-      extraPaths: args?.paths,
+      extraReferencePaths: args?.paths,
+      extraZoteroKeys: args?.zoteroKeys,
       includeZoteroAnnotatedPapers: includeZotero,
+      includeStoredReferences: true,
     });
 
-    const selection: Array<{ docId?: string; sourcePath?: string; zoteroItemKey?: string }> = [];
-    for (const id of args?.docIds ?? []) selection.push({ docId: id });
-    for (const key of args?.zoteroKeys ?? []) selection.push({ zoteroItemKey: key });
-    for (const p of args?.paths ?? []) selection.push({ sourcePath: p });
+    const selection: Array<{ docId?: string; sourcePath?: string; zoteroItemKey?: string; allowNoHighlights?: boolean }> = [];
+    for (const id of args?.docIds ?? []) selection.push({ docId: id, allowNoHighlights: true });
+    for (const key of args?.zoteroKeys ?? []) selection.push({ zoteroItemKey: key, allowNoHighlights: true });
+    for (const p of args?.paths ?? []) selection.push({ sourcePath: p, allowNoHighlights: true });
 
     const selectedPapers = filterSelectedPapers(allPapers, selection.length > 0 ? selection : undefined, {
       includeZoteroAnnotations: includeZotero,
@@ -596,7 +598,7 @@ server.registerTool(
         content: [
           {
             type: 'text' as const,
-            text: '未找到包含划重点高亮的文献。请先在右侧「文献翻译」面板打开 PDF 划选重点并点击「高亮保存」，或在参数中提供自定义 customPlan。',
+            text: '未找到可用的文献。请在右侧「文献翻译」面板中划选重点，或在组会 PPT 工坊中从 Zotero / 桌面添加参考文献，或在参数中提供 paths / zoteroKeys / customPlan。',
           },
         ],
         structuredContent: { cancelled: true, paperCount: 0, highlightCount: 0, notesMarkdown: '', usedLlm: false },
@@ -1687,7 +1689,7 @@ server.registerTool(
 server.registerTool(
   'reader_studio_list_papers',
   {
-    description: 'App-only: list all papers with saved highlights or Zotero annotations for the Meeting PPT & Notes Studio.',
+    description: 'App-only: list all papers with saved highlights, Zotero annotations, or added Studio references for the Meeting PPT & Notes Studio.',
     inputSchema: {
       extraPaths: z.array(z.string()).optional(),
       includeZoteroAnnotatedPapers: z.boolean().optional(),
@@ -1699,20 +1701,211 @@ server.registerTool(
     const papers = collectStudioPapers(store, zotero, settings, {
       extraPaths,
       includeZoteroAnnotatedPapers: includeZoteroAnnotatedPapers !== false,
+      includeStoredReferences: true,
     });
     const baseUrl = settings.llmBaseUrl.trim();
     const isLocalLlm = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?/i.test(baseUrl);
     const hasLlmConfigured = Boolean(baseUrl && settings.llmModel.trim() && (settings.llmApiKey.trim() || isLocalLlm));
 
     return {
-      content: [{ type: 'text' as const, text: `Found ${papers.length} papers with highlights` }],
+      content: [{ type: 'text' as const, text: `Found ${papers.length} papers for Studio` }],
       structuredContent: {
         papers,
+        localPdfs: store.discoverQuickLocalPdfs(24),
         defaultExportDir: store.getLastExportDir() || resolveDefaultExportDir(),
         lastPresenter: store.getLastPresenter(),
         hasLlmConfigured,
         llmModel: settings.llmModel,
       },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_studio_add_references',
+  {
+    description: 'App-only: add one or more Zotero items or local/Desktop PDF files as reference papers inside the Meeting PPT Studio.',
+    inputSchema: {
+      zoteroKeys: z.array(z.string()).optional(),
+      paths: z.array(z.string()).optional(),
+      addedFrom: z.enum(['zotero', 'local', 'desktop']).optional(),
+      roleNote: z.string().max(240).optional(),
+      extraPaths: z.array(z.string()).optional(),
+      includeZoteroAnnotatedPapers: z.boolean().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ zoteroKeys, paths: rawPaths, addedFrom, roleNote, extraPaths, includeZoteroAnnotatedPapers }) => {
+    const settings = store.getSettings();
+    const addedIdentities: Array<{ docId: string; zoteroItemKey?: string }> = [];
+    const skipped: string[] = [];
+    let newlyAddedCount = 0;
+    let alreadyExistedCount = 0;
+
+    for (const rawKey of zoteroKeys ?? []) {
+      const key = rawKey?.trim().toUpperCase();
+      if (!key) continue;
+      try {
+        const detail = zotero.getItemDetail(settings, key);
+        if (!detail) {
+          skipped.push(`Zotero 条目 ${key} 未找到`);
+          continue;
+        }
+        const pdfPath =
+          detail.pdfAttachment?.resolvedPath && fs.existsSync(detail.pdfAttachment.resolvedPath)
+            ? path.resolve(detail.pdfAttachment.resolvedPath)
+            : '';
+        const docId = pdfPath ? computeDocId(pdfPath) : `zref_${detail.key.toUpperCase()}`;
+        const fileName = detail.pdfAttachment?.fileName || (pdfPath ? path.basename(pdfPath) : `${detail.title}.pdf`);
+        const res = store.upsertStudioReference({
+          docId,
+          sourcePath: pdfPath,
+          fileName,
+          zoteroItemKey: detail.key,
+          addedFrom: 'zotero',
+          roleNote,
+        });
+        if (res.existed) alreadyExistedCount += 1;
+        else newlyAddedCount += 1;
+        addedIdentities.push({ docId: res.entry.docId, zoteroItemKey: detail.key });
+      } catch (err) {
+        skipped.push(`${key}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    for (const rawPath of rawPaths ?? []) {
+      if (!rawPath?.trim()) continue;
+      try {
+        const info = validateLocalPdf(rawPath);
+        let matched = null;
+        try {
+          matched = zotero.matchPdfToZotero(settings, info.absPath);
+        } catch {
+          matched = null;
+        }
+        const res = store.upsertStudioReference({
+          docId: info.docId,
+          sourcePath: info.absPath,
+          fileName: info.fileName,
+          zoteroItemKey: matched?.key,
+          addedFrom: addedFrom || 'local',
+          roleNote,
+        });
+        if (res.existed) alreadyExistedCount += 1;
+        else newlyAddedCount += 1;
+        addedIdentities.push({ docId: res.entry.docId, zoteroItemKey: matched?.key });
+      } catch (err) {
+        skipped.push(`${path.basename(rawPath)}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    const papers = collectStudioPapers(store, zotero, settings, {
+      extraPaths,
+      includeZoteroAnnotatedPapers: includeZoteroAnnotatedPapers !== false,
+      includeStoredReferences: true,
+    });
+
+    // Resolve canonical docIds after Zotero identity merging so UI selects the exact cards
+    const addedDocIds: string[] = [];
+    for (const idObj of addedIdentities) {
+      const hit = papers.find(
+        (p) =>
+          p.docId === idObj.docId ||
+          (idObj.zoteroItemKey && p.zoteroItemKey?.toUpperCase() === idObj.zoteroItemKey.toUpperCase()),
+      );
+      if (hit && !addedDocIds.includes(hit.docId)) {
+        addedDocIds.push(hit.docId);
+      }
+    }
+
+    return {
+      content: [{ type: 'text' as const, text: `Added ${newlyAddedCount} reference(s)` }],
+      structuredContent: {
+        addedDocIds,
+        newlyAddedCount,
+        alreadyExistedCount,
+        skipped,
+        papers,
+        localPdfs: store.discoverQuickLocalPdfs(24),
+      },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_studio_remove_reference',
+  {
+    description: 'App-only: remove a manually added reference paper from the Meeting PPT Studio.',
+    inputSchema: {
+      docId: z.string().min(1),
+      zoteroItemKey: z.string().nullish(),
+      extraPaths: z.array(z.string()).optional(),
+      includeZoteroAnnotatedPapers: z.boolean().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ docId, zoteroItemKey, extraPaths, includeZoteroAnnotatedPapers }) => {
+    store.removeStudioReference(docId, zoteroItemKey || undefined);
+    const settings = store.getSettings();
+    const papers = collectStudioPapers(store, zotero, settings, {
+      extraPaths,
+      includeZoteroAnnotatedPapers: includeZoteroAnnotatedPapers !== false,
+      includeStoredReferences: true,
+    });
+    return {
+      content: [{ type: 'text' as const, text: 'removed' }],
+      structuredContent: { ok: true, papers },
+    };
+  },
+);
+
+server.registerTool(
+  'reader_studio_update_reference',
+  {
+    description: 'App-only: update optional role note or auto-extracted PDF abstract/excerpt metadata for a Studio reference paper.',
+    inputSchema: {
+      docId: z.string().min(1),
+      sourcePath: z.string().nullish(),
+      fileName: z.string().nullish(),
+      zoteroItemKey: z.string().nullish(),
+      roleNote: z.string().max(240).nullish(),
+      extractedTitle: z.string().max(280).nullish(),
+      extractedAbstract: z.string().max(1800).nullish(),
+      extractedSnippet: z.string().max(2200).nullish(),
+      extractedDoi: z.string().max(120).nullish(),
+      extractedYear: z.string().max(16).nullish(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async (args) => {
+    const patch = {
+      roleNote: args.roleNote !== undefined ? args.roleNote ?? '' : undefined,
+      extractedTitle: args.extractedTitle !== undefined ? args.extractedTitle ?? '' : undefined,
+      extractedAbstract: args.extractedAbstract !== undefined ? args.extractedAbstract ?? '' : undefined,
+      extractedSnippet: args.extractedSnippet !== undefined ? args.extractedSnippet ?? '' : undefined,
+      extractedDoi: args.extractedDoi !== undefined ? args.extractedDoi ?? '' : undefined,
+      extractedYear: args.extractedYear !== undefined ? args.extractedYear ?? '' : undefined,
+    };
+    let entry = store.updateStudioReference(args.docId, patch);
+    if (!entry && (args.sourcePath || args.zoteroItemKey)) {
+      const up = store.upsertStudioReference({
+        docId: args.docId,
+        sourcePath: args.sourcePath || '',
+        fileName: args.fileName || (args.sourcePath ? path.basename(args.sourcePath) : `${args.docId}.pdf`),
+        zoteroItemKey: args.zoteroItemKey || undefined,
+        addedFrom: args.zoteroItemKey ? 'zotero' : 'local',
+        roleNote: patch.roleNote,
+        extractedTitle: patch.extractedTitle,
+        extractedAbstract: patch.extractedAbstract,
+        extractedSnippet: patch.extractedSnippet,
+        extractedDoi: patch.extractedDoi,
+        extractedYear: patch.extractedYear,
+      });
+      entry = up.entry;
+    }
+    return {
+      content: [{ type: 'text' as const, text: entry ? 'updated' : 'noop' }],
+      structuredContent: { ok: Boolean(entry), entry },
     };
   },
 );
@@ -1729,6 +1922,7 @@ server.registerTool(
           zoteroItemKey: z.string().optional(),
           highlightIds: z.array(z.string()).optional(),
           includeZoteroAnnotations: z.boolean().optional(),
+          allowNoHighlights: z.boolean().optional(),
         }),
       ),
       extraPaths: z.array(z.string()).optional(),
@@ -1751,9 +1945,14 @@ server.registerTool(
   async (input) => {
     const settings = store.getSettings();
     const includeZotero = input.includeZoteroAnnotations !== false;
+    const explicitPaths = input.papers.map((p) => p.sourcePath).filter((x): x is string => Boolean(x));
+    const explicitZKeys = input.papers.map((p) => p.zoteroItemKey).filter((x): x is string => Boolean(x));
     const allPapers = collectStudioPapers(store, zotero, settings, {
       extraPaths: input.extraPaths,
+      extraReferencePaths: explicitPaths,
+      extraZoteroKeys: explicitZKeys,
       includeZoteroAnnotatedPapers: includeZotero,
+      includeStoredReferences: true,
     });
 
     const selected = filterSelectedPapers(allPapers, input.papers, {
@@ -1762,7 +1961,7 @@ server.registerTool(
     });
 
     if (selected.length === 0) {
-      throw new Error('请至少勾选 1 篇包含重点标注的文献。');
+      throw new Error('请至少勾选 1 篇文献（含划重点文献或参考补充文献）。');
     }
 
     const theme: PptThemeId = input.theme || 'norman_editorial';

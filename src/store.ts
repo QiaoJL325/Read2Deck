@@ -13,6 +13,7 @@ import type {
   PdfHighlightNote,
   PublicTranslatorSettings,
   RecentPdfEntry,
+  StudioReferenceEntry,
   TranslationHistoryItem,
   TranslatorSettings,
 } from './types.js';
@@ -171,6 +172,7 @@ export class ReaderStore {
   private readonly statePath: string;
   private readonly contextPdfsPath: string;
   private readonly historyPath: string;
+  private readonly studioReferencesPath: string;
 
   constructor(dataDir: string) {
     this.dataDir = dataDir;
@@ -181,6 +183,7 @@ export class ReaderStore {
     this.statePath = path.join(dataDir, 'state.json');
     this.contextPdfsPath = path.join(dataDir, 'context-pdfs.json');
     this.historyPath = path.join(dataDir, 'history.json');
+    this.studioReferencesPath = path.join(dataDir, 'studio-references.json');
 
     fs.mkdirSync(this.highlightsDir, { recursive: true });
     fs.mkdirSync(this.uploadsDir, { recursive: true });
@@ -727,6 +730,152 @@ export class ReaderStore {
     const manifestPath = path.join(dir, 'manifest.json');
     fs.writeFileSync(manifestPath, JSON.stringify(existing, null, 2), 'utf8');
     return existing;
+  }
+
+  private writeStudioReferences(entries: StudioReferenceEntry[]): void {
+    fs.writeFileSync(
+      this.studioReferencesPath,
+      JSON.stringify({ version: 1, updatedAt: Date.now(), items: entries.slice(0, 60) }, null, 2),
+      'utf8',
+    );
+  }
+
+  listStudioReferences(): StudioReferenceEntry[] {
+    try {
+      if (!fs.existsSync(this.studioReferencesPath)) return [];
+      const parsed = JSON.parse(fs.readFileSync(this.studioReferencesPath, 'utf8')) as {
+        items?: StudioReferenceEntry[];
+      };
+      if (!Array.isArray(parsed.items)) return [];
+      return parsed.items.filter((it) => {
+        if (!it || typeof it.docId !== 'string' || !it.docId) return false;
+        // Keep metadata-only Zotero references even without local PDF; drop deleted local-only PDFs
+        if (it.sourcePath && !fs.existsSync(it.sourcePath) && !it.zoteroItemKey) return false;
+        return true;
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  upsertStudioReference(params: {
+    docId: string;
+    sourcePath: string;
+    fileName: string;
+    zoteroItemKey?: string;
+    addedFrom: 'zotero' | 'local' | 'desktop';
+    roleNote?: string;
+    extractedTitle?: string;
+    extractedAbstract?: string;
+    extractedSnippet?: string;
+    extractedDoi?: string;
+    extractedYear?: string;
+  }): { entry: StudioReferenceEntry; existed: boolean; all: StudioReferenceEntry[] } {
+    const all = this.listStudioReferences();
+    const normZKey = params.zoteroItemKey?.trim().toUpperCase();
+    const normPath = params.sourcePath
+      ? process.platform === 'win32'
+        ? path.resolve(params.sourcePath).toLowerCase()
+        : path.resolve(params.sourcePath)
+      : '';
+
+    const idx = all.findIndex((it) => {
+      if (it.docId === params.docId) return true;
+      if (normZKey && it.zoteroItemKey?.toUpperCase() === normZKey) return true;
+      if (normPath && it.sourcePath) {
+        const p =
+          process.platform === 'win32'
+            ? path.resolve(it.sourcePath).toLowerCase()
+            : path.resolve(it.sourcePath);
+        if (p === normPath) return true;
+      }
+      return false;
+    });
+
+    const now = Date.now();
+    if (idx >= 0) {
+      const prev = all[idx];
+      const merged: StudioReferenceEntry = {
+        ...prev,
+        docId: prev.docId || params.docId,
+        sourcePath: params.sourcePath || prev.sourcePath,
+        fileName: params.fileName || prev.fileName,
+        zoteroItemKey: normZKey || prev.zoteroItemKey,
+        roleNote: params.roleNote !== undefined ? params.roleNote.trim() || undefined : prev.roleNote,
+        extractedTitle: params.extractedTitle?.trim() || prev.extractedTitle,
+        extractedAbstract: params.extractedAbstract?.trim() || prev.extractedAbstract,
+        extractedSnippet: params.extractedSnippet?.trim() || prev.extractedSnippet,
+        extractedDoi: params.extractedDoi?.trim() || prev.extractedDoi,
+        extractedYear: params.extractedYear?.trim() || prev.extractedYear,
+        updatedAt: now,
+      };
+      all[idx] = merged;
+      this.writeStudioReferences(all);
+      return { entry: merged, existed: true, all };
+    }
+
+    const created: StudioReferenceEntry = {
+      id: `sref_${now.toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+      docId: params.docId,
+      sourcePath: params.sourcePath,
+      fileName: params.fileName,
+      zoteroItemKey: normZKey,
+      addedFrom: params.addedFrom,
+      roleNote: params.roleNote?.trim() || undefined,
+      extractedTitle: params.extractedTitle?.trim() || undefined,
+      extractedAbstract: params.extractedAbstract?.trim() || undefined,
+      extractedSnippet: params.extractedSnippet?.trim() || undefined,
+      extractedDoi: params.extractedDoi?.trim() || undefined,
+      extractedYear: params.extractedYear?.trim() || undefined,
+      addedAt: now,
+      updatedAt: now,
+    };
+    const next = [created, ...all];
+    this.writeStudioReferences(next);
+    return { entry: created, existed: false, all: next };
+  }
+
+  updateStudioReference(
+    docId: string,
+    patch: {
+      roleNote?: string;
+      extractedTitle?: string;
+      extractedAbstract?: string;
+      extractedSnippet?: string;
+      extractedDoi?: string;
+      extractedYear?: string;
+    },
+  ): StudioReferenceEntry | null {
+    const all = this.listStudioReferences();
+    const idx = all.findIndex((it) => it.docId === docId);
+    if (idx < 0) return null;
+    const prev = all[idx];
+    const updated: StudioReferenceEntry = {
+      ...prev,
+      roleNote: patch.roleNote !== undefined ? patch.roleNote.trim() || undefined : prev.roleNote,
+      extractedTitle: patch.extractedTitle !== undefined ? patch.extractedTitle.trim() || undefined : prev.extractedTitle,
+      extractedAbstract:
+        patch.extractedAbstract !== undefined ? patch.extractedAbstract.trim() || undefined : prev.extractedAbstract,
+      extractedSnippet:
+        patch.extractedSnippet !== undefined ? patch.extractedSnippet.trim() || undefined : prev.extractedSnippet,
+      extractedDoi: patch.extractedDoi !== undefined ? patch.extractedDoi.trim() || undefined : prev.extractedDoi,
+      extractedYear: patch.extractedYear !== undefined ? patch.extractedYear.trim() || undefined : prev.extractedYear,
+      updatedAt: Date.now(),
+    };
+    all[idx] = updated;
+    this.writeStudioReferences(all);
+    return updated;
+  }
+
+  removeStudioReference(docId: string, zoteroItemKey?: string): StudioReferenceEntry[] {
+    const normZ = zoteroItemKey?.trim().toUpperCase();
+    const next = this.listStudioReferences().filter((it) => {
+      if (it.docId === docId) return false;
+      if (normZ && it.zoteroItemKey?.toUpperCase() === normZ) return false;
+      return true;
+    });
+    this.writeStudioReferences(next);
+    return next;
   }
 }
 

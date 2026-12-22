@@ -16,6 +16,7 @@ import type {
   ReportLanguage,
   StudioHighlightItem,
   StudioPaperSummary,
+  StudioReferenceEntry,
   StudioSlidePreview,
   TranslatorSettings,
   ZoteroItemDetail,
@@ -465,7 +466,7 @@ function deduplicateHighlights(items: StudioHighlightItem[]): StudioHighlightIte
 }
 
 /**
- * Gather all multi-paper highlight bundles from plugin storage + optional open tabs + Zotero annotations.
+ * Gather all multi-paper highlight bundles from plugin storage + optional open tabs + Zotero annotations + added Studio references.
  */
 export function collectStudioPapers(
   store: ReaderStore,
@@ -473,7 +474,10 @@ export function collectStudioPapers(
   settings: TranslatorSettings,
   options: {
     extraPaths?: string[];
+    extraReferencePaths?: string[];
+    extraZoteroKeys?: string[];
     includeZoteroAnnotatedPapers?: boolean;
+    includeStoredReferences?: boolean;
   } = {},
 ): StudioPaperSummary[] {
   const byDocId = new Map<string, StudioPaperSummary>();
@@ -496,6 +500,7 @@ export function collectStudioPapers(
       zoteroAnnotationKey?: string;
     }>;
     zItemOverride?: ZoteroItemDetail | null;
+    refMeta?: Partial<StudioReferenceEntry> | null;
   }): StudioPaperSummary => {
     let zItem = params.zItemOverride ?? null;
     if (!zItem && params.zoteroItemKey) {
@@ -558,19 +563,33 @@ export function collectStudioPapers(
 
     items.sort((a, b) => a.pageNum - b.pageNum || a.createdAt - b.createdAt);
     const dedupedItems = deduplicateHighlights(items);
-    const visuals = store.loadPaperVisuals(params.docId) ?? undefined;
+    const visuals = params.docId ? (store.loadPaperVisuals(params.docId) ?? undefined) : undefined;
+    const refMeta = params.refMeta ?? null;
+
+    const zNoteSnippet = zItem?.notes?.length
+      ? condenseText(
+          zItem.notes
+            .filter((n) => !/^\[文献划词翻译笔记\]/.test((n.title || '').trim()) && !/^\[文献划词翻译笔记\]/.test((n.plainText || '').trim()))
+            .map((n) => (n.plainText || '').replace(/\s+/g, ' ').trim())
+            .filter(Boolean)
+            .join(' | '),
+          900,
+        ) || undefined
+      : undefined;
+
+    const fallbackFileTitle = params.fileName ? params.fileName.replace(/\.pdf$/i, '') : 'Untitled Reference';
 
     return {
       docId: params.docId,
       sourcePath: params.sourcePath,
       fileName: params.fileName,
-      title: zItem?.title || params.fileName.replace(/\.pdf$/i, ''),
+      title: zItem?.title || refMeta?.extractedTitle || fallbackFileTitle,
       authors: zItem?.authors ?? [],
       authorShort: zItem?.authorShort || '',
-      year: zItem?.year || '',
+      year: zItem?.year || refMeta?.extractedYear || '',
       publication: zItem?.publication || '',
-      doi: zItem?.doi || '',
-      abstract: zItem?.abstract || '',
+      doi: zItem?.doi || refMeta?.extractedDoi || '',
+      abstract: zItem?.abstract || refMeta?.extractedAbstract || '',
       tags: zItem?.tags ?? [],
       zoteroItemKey: zItem?.key || params.zoteroItemKey,
       citations: zItem?.citations,
@@ -580,6 +599,11 @@ export function collectStudioPapers(
       hasCoverVisual: Boolean(visuals?.cover),
       figureCount: visuals?.figures?.length ?? 0,
       visuals,
+      isReferenceAdded: refMeta ? true : undefined,
+      addedFrom: refMeta?.addedFrom,
+      referenceRoleNote: refMeta?.roleNote,
+      referenceExcerpt: refMeta?.extractedSnippet,
+      zoteroNoteSnippet: zNoteSnippet,
       highlights: dedupedItems,
     };
   };
@@ -647,6 +671,119 @@ export function collectStudioPapers(
     }
   }
 
+  // Helper to insert or enrich an explicitly added reference paper (allowed even with 0 highlights!)
+  const upsertReferenceSummary = (params: {
+    docId: string;
+    sourcePath: string;
+    fileName: string;
+    zoteroItemKey?: string;
+    zItemOverride?: ZoteroItemDetail | null;
+    refMeta: Partial<StudioReferenceEntry>;
+    updatedAt: number;
+  }) => {
+    const existing = byDocId.get(params.docId);
+    if (existing) {
+      byDocId.set(params.docId, {
+        ...existing,
+        isReferenceAdded: true,
+        addedFrom: params.refMeta.addedFrom ?? existing.addedFrom,
+        referenceRoleNote: params.refMeta.roleNote ?? existing.referenceRoleNote,
+        referenceExcerpt: params.refMeta.extractedSnippet ?? existing.referenceExcerpt,
+        abstract: existing.abstract || params.refMeta.extractedAbstract || '',
+        doi: existing.doi || params.refMeta.extractedDoi || '',
+        year: existing.year || params.refMeta.extractedYear || '',
+        title:
+          existing.title && existing.title !== existing.fileName.replace(/\.pdf$/i, '')
+            ? existing.title
+            : params.refMeta.extractedTitle || existing.title,
+      });
+      return;
+    }
+
+    const hlFile = params.sourcePath ? store.loadHighlights(params.docId) : null;
+    const summary = buildFromSource({
+      docId: params.docId,
+      sourcePath: params.sourcePath,
+      fileName: params.fileName,
+      zoteroItemKey: params.zoteroItemKey || hlFile?.zoteroItemKey,
+      updatedAt: params.updatedAt,
+      pluginHighlights: hlFile?.highlights ?? [],
+      zItemOverride: params.zItemOverride,
+      refMeta: params.refMeta,
+    });
+    byDocId.set(summary.docId, summary);
+  };
+
+  // 4. Persisted Studio reference papers added by the user from Zotero or Desktop/local files
+  if (options.includeStoredReferences !== false) {
+    for (const ref of store.listStudioReferences()) {
+      let resolvedPath = ref.sourcePath && fs.existsSync(ref.sourcePath) ? path.resolve(ref.sourcePath) : '';
+      let zDetail: ZoteroItemDetail | null = null;
+      if (ref.zoteroItemKey) {
+        try {
+          zDetail = zotero.getItemDetail(settings, ref.zoteroItemKey);
+          if (!resolvedPath && zDetail?.pdfAttachment?.resolvedPath && fs.existsSync(zDetail.pdfAttachment.resolvedPath)) {
+            resolvedPath = path.resolve(zDetail.pdfAttachment.resolvedPath);
+          }
+        } catch {
+          zDetail = null;
+        }
+      }
+      if (!resolvedPath && !zDetail) continue;
+      const docId = ref.docId || (resolvedPath ? computeDocId(resolvedPath) : `zref_${zDetail!.key.toUpperCase()}`);
+      upsertReferenceSummary({
+        docId,
+        sourcePath: resolvedPath,
+        fileName: ref.fileName || (resolvedPath ? path.basename(resolvedPath) : `${zDetail?.title || docId}.pdf`),
+        zoteroItemKey: zDetail?.key || ref.zoteroItemKey,
+        zItemOverride: zDetail,
+        refMeta: ref,
+        updatedAt: ref.updatedAt || ref.addedAt || Date.now(),
+      });
+    }
+  }
+
+  // 5. Explicit reference paths (e.g. from translator_generate_meeting_ppt paths[]) — allowed even with 0 highlights
+  for (const rawPath of options.extraReferencePaths ?? []) {
+    if (!rawPath) continue;
+    const absPath = path.resolve(rawPath);
+    if (!fs.existsSync(absPath)) continue;
+    const docId = computeDocId(absPath);
+    upsertReferenceSummary({
+      docId,
+      sourcePath: absPath,
+      fileName: path.basename(absPath),
+      refMeta: { addedFrom: 'local' },
+      updatedAt: Date.now(),
+    });
+  }
+
+  // 6. Explicit Zotero keys (e.g. from translator_generate_meeting_ppt zoteroKeys[]) — allowed even with 0 highlights / no PDF
+  for (const rawKey of options.extraZoteroKeys ?? []) {
+    const key = rawKey?.trim().toUpperCase();
+    if (!key) continue;
+    try {
+      const detail = zotero.getItemDetail(settings, key);
+      if (!detail) continue;
+      const pdfPath =
+        detail.pdfAttachment?.resolvedPath && fs.existsSync(detail.pdfAttachment.resolvedPath)
+          ? path.resolve(detail.pdfAttachment.resolvedPath)
+          : '';
+      const docId = pdfPath ? computeDocId(pdfPath) : `zref_${detail.key.toUpperCase()}`;
+      upsertReferenceSummary({
+        docId,
+        sourcePath: pdfPath,
+        fileName: detail.pdfAttachment?.fileName || (pdfPath ? path.basename(pdfPath) : `${detail.title}.pdf`),
+        zoteroItemKey: detail.key,
+        zItemOverride: detail,
+        refMeta: { addedFrom: 'zotero' },
+        updatedAt: Date.parse(detail.dateModified || '') || Date.now(),
+      });
+    } catch {
+      // skip invalid key
+    }
+  }
+
   // Merge duplicate paper entries that resolve to the same Zotero item (e.g., uploaded copy + Zotero storage copy)
   const mergedByIdentity = new Map<string, StudioPaperSummary>();
   for (const paper of byDocId.values()) {
@@ -660,12 +797,17 @@ export function collectStudioPapers(
       const combined = deduplicateHighlights([...existing.highlights, ...paper.highlights]).sort(
         (a, b) => a.pageNum - b.pageNum || a.createdAt - b.createdAt,
       );
-      const preferNewSource = !fs.existsSync(existing.sourcePath) && fs.existsSync(paper.sourcePath);
+      const existingHasPdf = Boolean(existing.sourcePath && fs.existsSync(existing.sourcePath));
+      const newHasPdf = Boolean(paper.sourcePath && fs.existsSync(paper.sourcePath));
+      const preferNewSource = !existingHasPdf && newHasPdf;
       const bestVisuals = existing.visuals?.cover ? existing.visuals : paper.visuals || existing.visuals;
       mergedByIdentity.set(idKey, {
         ...existing,
         sourcePath: preferNewSource ? paper.sourcePath : existing.sourcePath,
         fileName: preferNewSource ? paper.fileName : existing.fileName,
+        abstract: existing.abstract || paper.abstract,
+        doi: existing.doi || paper.doi,
+        year: existing.year || paper.year,
         updatedAt: Math.max(existing.updatedAt, paper.updatedAt),
         highlights: combined,
         pluginHighlightCount: combined.filter((h) => h.source === 'plugin').length,
@@ -673,12 +815,20 @@ export function collectStudioPapers(
         visuals: bestVisuals,
         hasCoverVisual: Boolean(bestVisuals?.cover),
         figureCount: bestVisuals?.figures?.length ?? 0,
+        isReferenceAdded: Boolean(existing.isReferenceAdded || paper.isReferenceAdded) || undefined,
+        addedFrom: existing.addedFrom || paper.addedFrom,
+        referenceRoleNote: existing.referenceRoleNote || paper.referenceRoleNote,
+        referenceExcerpt: existing.referenceExcerpt || paper.referenceExcerpt,
+        zoteroNoteSnippet: existing.zoteroNoteSnippet || paper.zoteroNoteSnippet,
       });
     }
   }
 
   return Array.from(mergedByIdentity.values()).sort(
-    (a, b) => b.pluginHighlightCount - a.pluginHighlightCount || b.updatedAt - a.updatedAt,
+    (a, b) =>
+      b.pluginHighlightCount - a.pluginHighlightCount ||
+      (b.highlights.length > 0 ? 1 : 0) - (a.highlights.length > 0 ? 1 : 0) ||
+      b.updatedAt - a.updatedAt,
   );
 }
 
@@ -693,6 +843,7 @@ export function filterSelectedPapers(
     zoteroItemKey?: string;
     highlightIds?: string[];
     includeZoteroAnnotations?: boolean;
+    allowNoHighlights?: boolean;
   }>,
   options: {
     includeZoteroAnnotations?: boolean;
@@ -706,6 +857,7 @@ export function filterSelectedPapers(
     p: StudioPaperSummary,
     allowedIds?: string[],
     includeZ = globalIncludeZ,
+    allowEmpty = false,
   ): StudioPaperSummary | null => {
     const idSet = allowedIds && allowedIds.length > 0 ? new Set(allowedIds) : null;
     const filtered = p.highlights.filter((h) => {
@@ -714,7 +866,15 @@ export function filterSelectedPapers(
       if (idSet && !idSet.has(h.id)) return false;
       return true;
     });
-    if (filtered.length === 0) return null;
+    if (filtered.length === 0) {
+      if (!allowEmpty) return null;
+      return {
+        ...p,
+        highlights: [],
+        pluginHighlightCount: 0,
+        zoteroAnnotationCount: 0,
+      };
+    }
     return {
       ...p,
       highlights: filtered,
@@ -725,7 +885,7 @@ export function filterSelectedPapers(
 
   if (!selection || selection.length === 0) {
     return allPapers
-      .map((p) => filterHighlights(p, undefined, globalIncludeZ))
+      .map((p) => filterHighlights(p, undefined, globalIncludeZ, Boolean(p.isReferenceAdded && p.highlights.length === 0)))
       .filter((p): p is StudioPaperSummary => p !== null);
   }
 
@@ -735,7 +895,7 @@ export function filterSelectedPapers(
     const match = allPapers.find((p) => {
       if (sel.docId && p.docId === sel.docId) return true;
       if (sel.zoteroItemKey && p.zoteroItemKey?.toUpperCase() === sel.zoteroItemKey.toUpperCase()) return true;
-      if (sel.sourcePath) {
+      if (sel.sourcePath && p.sourcePath) {
         const a = path.resolve(p.sourcePath).toLowerCase();
         const b = path.resolve(sel.sourcePath).toLowerCase();
         if (a === b) return true;
@@ -743,10 +903,12 @@ export function filterSelectedPapers(
       return false;
     });
     if (!match || used.has(match.docId)) continue;
+    const allowEmpty = Boolean(sel.allowNoHighlights || (match.isReferenceAdded && match.highlights.length === 0) || match.highlights.length === 0);
     const narrowed = filterHighlights(
       match,
       sel.highlightIds,
       sel.includeZoteroAnnotations ?? globalIncludeZ,
+      allowEmpty,
     );
     if (narrowed) {
       used.add(match.docId);
@@ -754,6 +916,104 @@ export function filterSelectedPapers(
     }
   }
   return out;
+}
+
+/**
+ * Split an academic abstract or extracted PDF digest into 1-2 crisp, non-overlapping sentences/segments.
+ */
+function splitDigestIntoSegments(raw: string): string[] {
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  const sentences = clean
+    .split(/(?<=[.!?。！？])\s+(?=[A-Z\u4e00-\u9fff0-9])|(?<=[。！？])(?=[\u4e00-\u9fffA-Za-z])/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 16);
+  if (sentences.length <= 1) return [clean];
+  if (sentences.length === 2) return sentences;
+  // Combine opening background/method + closing main findings/results into 2 high-signal halves
+  const mid = Math.ceil(sentences.length / 2);
+  const first = sentences.slice(0, mid).join(' ');
+  const second = sentences.slice(mid).join(' ');
+  return [first, second].filter((s) => s.length >= 18);
+}
+
+function buildReferenceFallbackBullets(
+  p: StudioPaperSummary,
+  isEn: boolean,
+  keyMetrics: string[],
+): MeetingSlideBullet[] {
+  const bullets: MeetingSlideBullet[] = [];
+  const pushUnique = (b: MeetingSlideBullet) => {
+    const cleanHead = b.headline.trim();
+    if (!cleanHead) return;
+    if (bullets.some((x) => isNearDuplicateText(x.headline, cleanHead))) return;
+    bullets.push({ ...b, headline: cleanHead });
+  };
+
+  if (p.referenceRoleNote?.trim()) {
+    pushUnique({
+      tag: isEn ? 'Reference Role' : '参考定位',
+      color: 'purple',
+      headline: condenseText(p.referenceRoleNote.trim(), isEn ? 190 : 120),
+    });
+  }
+
+  const primaryText = (p.abstract || p.referenceExcerpt || '').trim();
+  if (primaryText) {
+    const segs = splitDigestIntoSegments(primaryText);
+    if (segs[0]) {
+      pushUnique({
+        tag: isEn ? 'Paper Scope' : '文献摘要',
+        color: 'blue',
+        headline: condenseText(polishExcerptText(segs[0]), isEn ? 210 : 155),
+        pageNum: p.sourcePath ? 1 : undefined,
+      });
+    }
+    if (segs[1] && bullets.length < 3) {
+      const hasMetrics = /\d+(?:\.\d+)?\s*(?:%|eV|mV|V|nm|h|°C|cm)/i.test(segs[1]);
+      pushUnique({
+        tag: hasMetrics ? (isEn ? 'Key Findings' : '关键发现') : isEn ? 'Core Findings' : '核心结论',
+        color: hasMetrics ? 'green' : 'yellow',
+        headline: condenseText(polishExcerptText(segs[1]), isEn ? 210 : 155),
+        pageNum: p.sourcePath ? 1 : undefined,
+      });
+    }
+  }
+
+  if (p.zoteroNoteSnippet?.trim() && bullets.length < 3) {
+    pushUnique({
+      tag: isEn ? 'Zotero Note' : 'Zotero 笔记',
+      color: 'yellow',
+      headline: condenseText(polishExcerptText(p.zoteroNoteSnippet), isEn ? 195 : 145),
+    });
+  }
+
+  if (
+    p.abstract &&
+    p.referenceExcerpt?.trim() &&
+    bullets.length < 3 &&
+    !isNearDuplicateText(p.abstract, p.referenceExcerpt)
+  ) {
+    pushUnique({
+      tag: isEn ? 'PDF Key Excerpt' : '正文摘录',
+      color: 'green',
+      headline: condenseText(polishExcerptText(p.referenceExcerpt), isEn ? 200 : 150),
+      pageNum: p.sourcePath ? 1 : undefined,
+    });
+  }
+
+  if (bullets.length === 0) {
+    const metaDesc = isEn
+      ? `Reference literature: ${p.title}${p.publication ? ` (${p.publication}${p.year ? `, ${p.year}` : ''})` : ''}${keyMetrics.length ? ` · Metrics: ${keyMetrics.join(', ')}` : ''}.`
+      : `补充参考文献：${p.title}${p.publication ? `（发表于 ${p.publication}${p.year ? `，${p.year}` : ''}）` : ''}${p.tags.length ? `；主题标签：${p.tags.slice(0, 4).join(' / ')}` : ''}。`;
+    bullets.push({
+      tag: isEn ? 'Reference Context' : '参考补充',
+      color: 'purple',
+      headline: condenseText(metaDesc, isEn ? 200 : 140),
+    });
+  }
+
+  return bullets.slice(0, 3);
 }
 
 /**
@@ -777,6 +1037,8 @@ export function buildLocalDeckPlan(
   const isEn = language === 'en';
 
   const totalHighlights = papers.reduce((acc, p) => acc + p.highlights.length, 0);
+  const corePaperCount = papers.filter((p) => p.highlights.length > 0).length;
+  const refOnlyPaperCount = papers.length - corePaperCount;
   const years = papers
     .map((p) => parseInt(p.year, 10))
     .filter((y) => Number.isFinite(y) && y > 1900);
@@ -794,33 +1056,57 @@ export function buildLocalDeckPlan(
         ? `Literature Group Meeting (${papers.length} Papers)`
         : `文献精读组会汇报（${papers.length} 篇专题）`;
   const reportTitle = formatDisplayTitle(opts.reportTitle?.trim() || defaultTitle);
-  const subtitle =
-    opts.subtitle?.trim() ||
-    (isEn
-      ? `Synthesized from ${papers.length} curated papers · ${totalHighlights} key highlights${yearRange ? ` · ${yearRange}` : ''}`
-      : `基于 ${papers.length} 篇核心文献 · ${totalHighlights} 条精读重点梳理${yearRange ? ` · ${yearRange}` : ''}`);
+  const autoSubtitle =
+    refOnlyPaperCount > 0 && corePaperCount > 0
+      ? isEn
+        ? `Synthesized from ${corePaperCount} core + ${refOnlyPaperCount} reference papers · ${totalHighlights} key highlights${yearRange ? ` · ${yearRange}` : ''}`
+        : `基于 ${corePaperCount} 篇精读文献 + ${refOnlyPaperCount} 篇参考对比文献 · ${totalHighlights} 条重点梳理${yearRange ? ` · ${yearRange}` : ''}`
+      : refOnlyPaperCount === papers.length
+        ? isEn
+          ? `Comparative literature synthesis across ${papers.length} reference papers${yearRange ? ` · ${yearRange}` : ''}`
+          : `基于 ${papers.length} 篇参考文献的专题综述与对比梳理${yearRange ? ` · ${yearRange}` : ''}`
+        : isEn
+          ? `Synthesized from ${papers.length} curated papers · ${totalHighlights} key highlights${yearRange ? ` · ${yearRange}` : ''}`
+          : `基于 ${papers.length} 篇核心文献 · ${totalHighlights} 条精读重点梳理${yearRange ? ` · ${yearRange}` : ''}`;
+  const subtitle = opts.subtitle?.trim() || autoSubtitle;
 
   const paperSections: MeetingSlidePaperSection[] = papers.map((p, idx) => {
     const paperIndex = idx + 1;
     const dedupedHls = deduplicateHighlights(p.highlights);
+    const isReferenceOnly = dedupedHls.length === 0;
     const allTexts = [
       p.title,
       p.abstract,
+      p.referenceRoleNote || '',
+      p.referenceExcerpt || '',
+      p.zoteroNoteSnippet || '',
       ...dedupedHls.flatMap((h) => [h.cleanedText, h.translatedText, h.comment || '']),
     ];
     const keyMetrics = extractKeyMetrics(allTexts, 4);
 
-    // Choose core takeaway: prefer abstract/conclusion/yellow finding
+    // Choose core takeaway: prefer abstract/conclusion/yellow finding (for reference papers, prefer scientific abstract/findings so roleNote isn't repeated verbatim!)
     const leadHl =
       dedupedHls.find((h) => h.color === 'yellow') ||
       dedupedHls.find((h) => Boolean(h.comment)) ||
       dedupedHls[0];
-    const leadRaw = isEn
-      ? leadHl?.cleanedText || p.abstract || p.title
-      : leadHl?.comment || leadHl?.translatedText || leadHl?.cleanedText || p.abstract || p.title;
+    const leadRaw = isReferenceOnly
+      ? (() => {
+          const absSegs = splitDigestIntoSegments(p.abstract || p.referenceExcerpt || '');
+          return (
+            (absSegs.length > 1 ? absSegs[absSegs.length - 1] : absSegs[0]) ||
+            p.zoteroNoteSnippet ||
+            p.referenceRoleNote?.trim() ||
+            p.title
+          );
+        })()
+      : isEn
+        ? leadHl?.cleanedText || p.abstract || p.title
+        : leadHl?.comment || leadHl?.translatedText || leadHl?.cleanedText || p.abstract || p.title;
     const coreTakeaway = condenseText(polishExcerptText(leadRaw), isEn ? 175 : 98);
 
-    const bullets: MeetingSlideBullet[] = dedupedHls.map((h) => {
+    const bullets: MeetingSlideBullet[] = isReferenceOnly
+      ? buildReferenceFallbackBullets(p, isEn, keyMetrics)
+      : dedupedHls.map((h) => {
       const sem = COLOR_SEMANTICS[h.color] || COLOR_SEMANTICS.yellow;
       const tag = isEn ? sem.enLabel : sem.zhLabel;
       const cleanOrig = polishExcerptText(h.cleanedText || h.originalText);
@@ -867,21 +1153,32 @@ export function buildLocalDeckPlan(
     });
 
     const speakerLines: string[] = [
-      `【文献 [${paperIndex}] 演讲参考】${p.title}`,
+      `【${isReferenceOnly ? '参考补充文献' : '文献'} [${paperIndex}] 演讲参考】${p.title}`,
       `来源：${buildPaperCitationLine(p)}${p.doi ? ` | DOI: ${p.doi}` : ''}`,
+      p.referenceRoleNote ? `参考定位：${p.referenceRoleNote}` : '',
       '',
-      `开场过渡：下面汇报第 ${paperIndex} 篇文献（${p.authorShort || '本研究'}，${p.year || ''}），核心结论是：${coreTakeaway}`,
+      `开场过渡：下面${isReferenceOnly ? '补充对比' : '汇报'}第 ${paperIndex} 篇文献（${p.authorShort || '本研究'}，${p.year || ''}），核心要点是：${coreTakeaway}`,
       '',
-      '=== 精读重点与完整原文 ===',
-    ];
-    for (const [hIdx, h] of dedupedHls.entries()) {
-      const sem = COLOR_SEMANTICS[h.color] || COLOR_SEMANTICS.yellow;
-      speakerLines.push(`${hIdx + 1}. [P.${h.pageNum} · ${sem.zhLabel}]`);
-      speakerLines.push(`原文：${h.cleanedText || h.originalText}`);
-      if (h.translatedText) speakerLines.push(`译文：${h.translatedText}`);
-      if (h.comment) speakerLines.push(`个人批注：${h.comment}`);
-      speakerLines.push('');
+      isReferenceOnly ? '=== 参考文献摘要与正文摘录 ===' : '=== 精读重点与完整原文 ===',
+    ].filter((l) => l !== '');
+    if (isReferenceOnly) {
+      if (p.abstract) speakerLines.push(`摘要：${p.abstract}`);
+      if (p.zoteroNoteSnippet) speakerLines.push(`Zotero 笔记：${p.zoteroNoteSnippet}`);
+      if (p.referenceExcerpt && !isNearDuplicateText(p.referenceExcerpt, p.abstract || '')) {
+        speakerLines.push(`PDF 正文摘录：${p.referenceExcerpt}`);
+      }
+    } else {
+      for (const [hIdx, h] of dedupedHls.entries()) {
+        const sem = COLOR_SEMANTICS[h.color] || COLOR_SEMANTICS.yellow;
+        speakerLines.push(`${hIdx + 1}. [P.${h.pageNum} · ${sem.zhLabel}]`);
+        speakerLines.push(`原文：${h.cleanedText || h.originalText}`);
+        if (h.translatedText) speakerLines.push(`译文：${h.translatedText}`);
+        if (h.comment) speakerLines.push(`个人批注：${h.comment}`);
+        speakerLines.push('');
+      }
     }
+
+    const bestContextSnippet = p.abstract || p.referenceExcerpt || p.zoteroNoteSnippet || '';
 
     return {
       paperIndex,
@@ -890,8 +1187,10 @@ export function buildLocalDeckPlan(
       shortTitle: condenseText(p.title, 58),
       citationLine: buildPaperCitationLine(p),
       doi: p.doi || undefined,
-      abstractSnippet: p.abstract ? condenseText(p.abstract, isEn ? 220 : 165) : undefined,
+      abstractSnippet: bestContextSnippet ? condenseText(bestContextSnippet, isEn ? 220 : 165) : undefined,
       tags: p.tags.slice(0, 4),
+      isReferenceOnly: isReferenceOnly || undefined,
+      referenceRoleNote: p.referenceRoleNote,
       keyMetrics,
       coreTakeaway,
       coverImage: p.visuals?.cover,
@@ -950,22 +1249,33 @@ export function buildLocalDeckPlan(
 
     const methodVal =
       condenseText(pickText(methodHl), 68) ||
-      condenseText(section.abstractSnippet || section.shortTitle, 64);
+      condenseText(section.bullets.find((b) => b.color === 'blue')?.headline || section.abstractSnippet || section.shortTitle, 64);
 
     const resultsRaw = dataHl
       ? metricsHint
         ? `${metricsHint} — ${pickText(dataHl)}`
         : pickText(dataHl)
-      : metricsHint || (section.abstractSnippet && !isNearDuplicateText(section.abstractSnippet, methodVal) ? section.abstractSnippet : '');
+      : metricsHint ||
+        (section.bullets.find((b) => b.color === 'green' || b.color === 'yellow')?.headline &&
+        !isNearDuplicateText(
+          section.bullets.find((b) => b.color === 'green' || b.color === 'yellow')!.headline,
+          methodVal,
+        )
+          ? section.bullets.find((b) => b.color === 'green' || b.color === 'yellow')!.headline
+          : section.abstractSnippet && !isNearDuplicateText(section.abstractSnippet, methodVal)
+            ? section.abstractSnippet
+            : '');
     const keyResultsVal =
       condenseText(resultsRaw, 74) ||
       (isEn ? 'See detailed slide metrics & figures' : '详见文献精读页核心指标与实图');
 
     const limitRaw = limitHl
       ? limitHl.comment || pickText(limitHl)
-      : isEn
-        ? 'Transferability & scalability to verify in lab'
-        : '适用边界与工艺可迁移性待结合课题组体系验证';
+      : p.referenceRoleNote?.trim()
+        ? p.referenceRoleNote.trim()
+        : isEn
+          ? 'Transferability & scalability to verify in lab'
+          : '适用边界与工艺可迁移性待结合课题组体系验证';
     const limitVal =
       isNearDuplicateText(limitRaw, methodVal) || isNearDuplicateText(limitRaw, keyResultsVal)
         ? isEn
@@ -984,21 +1294,32 @@ export function buildLocalDeckPlan(
 
   // Executive summary
   const allMetrics = extractKeyMetrics(
-    papers.flatMap((p) => [p.abstract, ...p.highlights.map((h) => `${h.cleanedText} ${h.translatedText}`)]),
+    papers.flatMap((p) => [
+      p.abstract,
+      p.referenceExcerpt || '',
+      p.zoteroNoteSnippet || '',
+      ...p.highlights.map((h) => `${h.cleanedText} ${h.translatedText}`),
+    ]),
     4,
   );
   const venues = Array.from(new Set(papers.map((p) => p.publication).filter(Boolean))).slice(0, 4);
 
   const executiveSummary: string[] = isEn
     ? [
-        `Synthesized ${papers.length} core studies (${totalHighlights} curated highlights${yearRange ? `, ${yearRange}` : ''})${venues.length > 0 ? ` published in ${venues.join(', ')}` : ''}.`,
+        refOnlyPaperCount > 0 && corePaperCount > 0
+          ? `Synthesized ${corePaperCount} core highlighted studies alongside ${refOnlyPaperCount} reference papers (${totalHighlights} highlights${yearRange ? `, ${yearRange}` : ''})${venues.length > 0 ? ` across ${venues.join(', ')}` : ''}.`
+          : `Synthesized ${papers.length} studies (${totalHighlights > 0 ? `${totalHighlights} curated highlights` : 'reference overview'}${yearRange ? `, ${yearRange}` : ''})${venues.length > 0 ? ` published in ${venues.join(', ')}` : ''}.`,
         allMetrics.length > 0
           ? `Salient quantitative benchmarks captured: ${allMetrics.join(' · ')}.`
           : `Organized along scientific problem, methodology, key evidence, and open limitations.`,
         paperSections[0] ? `Lead direction: ${condenseText(paperSections[0].coreTakeaway, 120)}` : '',
       ].filter(Boolean)
     : [
-        `本次组会围绕 ${papers.length} 篇核心文献（共提炼 ${totalHighlights} 条精读重点${yearRange ? `，发表于 ${yearRange}` : ''}）展开${venues.length > 0 ? `，涵盖 ${venues.join('、')} 等期刊` : ''}。`,
+        refOnlyPaperCount > 0 && corePaperCount > 0
+          ? `本次组会围绕 ${corePaperCount} 篇精读核心文献与 ${refOnlyPaperCount} 篇参考对比文献展开（含 ${totalHighlights} 条精读重点${yearRange ? `，发表于 ${yearRange}` : ''}）${venues.length > 0 ? `，涵盖 ${venues.join('、')} 等期刊` : ''}。`
+          : totalHighlights > 0
+            ? `本次组会围绕 ${papers.length} 篇核心文献（共提炼 ${totalHighlights} 条精读重点${yearRange ? `，发表于 ${yearRange}` : ''}）展开${venues.length > 0 ? `，涵盖 ${venues.join('、')} 等期刊` : ''}。`
+            : `本次组会围绕 ${papers.length} 篇专题参考文献展开梳理与对比${yearRange ? `（${yearRange}）` : ''}${venues.length > 0 ? `，涵盖 ${venues.join('、')} 等期刊` : ''}。`,
         allMetrics.length > 0
           ? `关键量化指标速览：${allMetrics.join(' · ')}；下文将逐篇解析技术路线与实证结果并作横向对比。`
           : `按「核心结论 · 方法机制 · 关键数据 · 局限思考」主线逐篇剖析，并形成跨文献横向对比与讨论议题。`,
@@ -1141,11 +1462,15 @@ export async function enhanceDeckPlanWithLlm(
 
   const compactInput = papers.map((p, idx) => ({
     paperIndex: idx + 1,
+    isReferenceOnly: p.highlights.length === 0,
+    referenceRoleNote: p.referenceRoleNote || '',
     title: p.title,
     authorShort: p.authorShort,
     year: p.year,
     publication: p.publication,
-    abstract: condenseText(p.abstract, 360),
+    abstract: condenseText(p.abstract, 480),
+    referenceExcerpt: p.referenceExcerpt ? condenseText(p.referenceExcerpt, 520) : '',
+    zoteroNote: p.zoteroNoteSnippet ? condenseText(p.zoteroNoteSnippet, 360) : '',
     highlights: deduplicateHighlights(p.highlights)
       .slice(0, 12)
       .map((h) => ({
@@ -1379,7 +1704,8 @@ export function renderStructuredNotesMarkdown(
       [p.doi ? `[DOI](https://doi.org/${p.doi})` : '', p.zoteroItemKey ? `\`${p.zoteroItemKey}\`` : '']
         .filter(Boolean)
         .join(' / ') || '—';
-    lines.push(`| [${idx + 1}] | ${safeTitle} | ${authYr} | ${pub} | ${p.highlights.length} | ${refCell} |`);
+    const countCell = p.highlights.length > 0 ? String(p.highlights.length) : '参考';
+    lines.push(`| [${idx + 1}] | ${safeTitle} | ${authYr} | ${pub} | ${countCell} | ${refCell} |`);
   }
 
   if (plan.comparisonRows.length >= 2) {
@@ -1408,6 +1734,7 @@ export function renderStructuredNotesMarkdown(
     if (p.doi) lines.push(`- **DOI**：https://doi.org/${p.doi}`);
     if (p.zoteroItemKey) lines.push(`- **Zotero Key**：\`${p.zoteroItemKey}\``);
     if (p.tags.length > 0) lines.push(`- **标签**：${p.tags.map((t) => `#${t}`).join(' ')}`);
+    if (p.referenceRoleNote) lines.push(`- **参考定位**：${p.referenceRoleNote}`);
     if (sec?.keyMetrics.length) {
       lines.push(`- **核心指标**：${sec.keyMetrics.map((m) => `\`${m}\``).join(' · ')}`);
     }
@@ -1415,20 +1742,38 @@ export function renderStructuredNotesMarkdown(
       lines.push('', `> **核心一句话结论**：${sec.coreTakeaway}`);
     }
 
-    const categoryOrder: HighlightColor[] = ['yellow', 'blue', 'green', 'pink', 'purple'];
-    for (const col of categoryOrder) {
-      const group = p.highlights.filter((h) => h.color === col);
-      if (group.length === 0) continue;
-      const sem = COLOR_SEMANTICS[col];
-      lines.push('', `#### ${sem.zhLabel} (${sem.enLabel} · ${group.length} 条)`, '');
-      for (const h of group) {
-        const srcBadge = h.source === 'zotero' ? 'Zotero 标注' : '划词高亮';
-        lines.push(`- **[P.${h.pageNum} · ${srcBadge}]** ${h.translatedText || h.cleanedText}`);
-        if (h.translatedText && h.cleanedText && !isNearDuplicateText(h.cleanedText, h.translatedText)) {
-          lines.push(`  > ${h.cleanedText.replace(/\n/g, '\n  > ')}`);
+    if (p.highlights.length === 0) {
+      lines.push('', '#### 参考文献核心摘要与要点', '');
+      if (p.abstract) {
+        lines.push(`- **摘要 (Abstract)**：${p.abstract}`);
+      }
+      if (p.zoteroNoteSnippet) {
+        lines.push(`- **Zotero 笔记**：${p.zoteroNoteSnippet}`);
+      }
+      if (p.referenceExcerpt && !isNearDuplicateText(p.referenceExcerpt, p.abstract || '')) {
+        lines.push(`- **PDF 正文摘录**：${p.referenceExcerpt}`);
+      }
+      if (!p.abstract && !p.zoteroNoteSnippet && !p.referenceExcerpt && sec?.bullets.length) {
+        for (const b of sec.bullets) {
+          lines.push(`- **[${b.tag}]** ${b.headline}`);
         }
-        if (h.comment) {
-          lines.push(`  - 💡 **个人批注**：${h.comment}`);
+      }
+    } else {
+      const categoryOrder: HighlightColor[] = ['yellow', 'blue', 'green', 'pink', 'purple'];
+      for (const col of categoryOrder) {
+        const group = p.highlights.filter((h) => h.color === col);
+        if (group.length === 0) continue;
+        const sem = COLOR_SEMANTICS[col];
+        lines.push('', `#### ${sem.zhLabel} (${sem.enLabel} · ${group.length} 条)`, '');
+        for (const h of group) {
+          const srcBadge = h.source === 'zotero' ? 'Zotero 标注' : '划词高亮';
+          lines.push(`- **[P.${h.pageNum} · ${srcBadge}]** ${h.translatedText || h.cleanedText}`);
+          if (h.translatedText && h.cleanedText && !isNearDuplicateText(h.cleanedText, h.translatedText)) {
+            lines.push(`  > ${h.cleanedText.replace(/\n/g, '\n  > ')}`);
+          }
+          if (h.comment) {
+            lines.push(`  - 💡 **个人批注**：${h.comment}`);
+          }
         }
       }
     }
@@ -2020,23 +2365,28 @@ export async function renderDeckPlanToPptx(
       valign: 'middle',
       margin: 0,
     });
-    slide.addText(
-      plan.language === 'en'
-        ? `${plan.papers.length} Papers · ${totalBullets} Highlights`
-        : `${plan.papers.length} 篇文献 · ${totalBullets} 条重点`,
-      {
-        x: leftX + 4.1,
-        y: 6.42,
-        w: leftW - 4.1,
-        h: 0.34,
-        fontFace: fontMain,
-        fontSize: 11,
-        color: palette.coverMuted,
-        align: 'right',
-        valign: 'middle',
-        margin: 0,
-      },
-    );
+    const refOnlyCount = plan.papers.filter((p) => p.isReferenceOnly).length;
+    const coreCount = plan.papers.length - refOnlyCount;
+    const coverCountStr =
+      refOnlyCount > 0 && coreCount > 0
+        ? plan.language === 'en'
+          ? `${coreCount} Core + ${refOnlyCount} Ref Papers`
+          : `${coreCount} 篇精读 + ${refOnlyCount} 篇参考`
+        : plan.language === 'en'
+          ? `${plan.papers.length} Papers · ${totalBullets} Key Points`
+          : `${plan.papers.length} 篇文献 · ${totalBullets} 条要点`;
+    slide.addText(coverCountStr, {
+      x: leftX + 4.1,
+      y: 6.42,
+      w: leftW - 4.1,
+      h: 0.34,
+      fontFace: fontMain,
+      fontSize: 11,
+      color: palette.coverMuted,
+      align: 'right',
+      valign: 'middle',
+      margin: 0,
+    });
 
     // Right Visual Showcase: Real PDF Page 1 Sheet(s) (Norman Paper2PPT signature!)
     const validCovers = plan.papers
@@ -2415,16 +2765,25 @@ export async function renderDeckPlanToPptx(
           line: { color: palette.border, width: 0.6 },
         });
 
-        // Core takeaway summary filling the card gracefully
+        // Core takeaway summary filling the card gracefully (fitted strictly inside box height!)
         const bodyH = Math.max(0.85, middleY + middleH - 0.56 - (divY + 0.14));
+        const cardBodyFs = cols === 3 ? 11.5 : 13;
+        const prefixLabel = plan.language === 'en' ? 'Core Takeaway: ' : '核心要点：';
+        const fittedCardTakeaway = fitTextToBox(
+          `${prefixLabel}${p.coreTakeaway}`,
+          colW - 0.48,
+          Math.max(0.65, bodyH - 0.08),
+          cardBodyFs,
+          1.34,
+        ).replace(new RegExp(`^${prefixLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), '');
         slide.addText(
           [
             {
-              text: `${plan.language === 'en' ? 'Core Takeaway: ' : '核心要点：'}`,
+              text: prefixLabel,
               options: { bold: true, color: palette.accent },
             },
             {
-              text: condenseText(p.coreTakeaway, cols === 3 ? 95 : 140),
+              text: fittedCardTakeaway,
               options: { color: palette.text },
             },
           ],
@@ -2434,9 +2793,9 @@ export async function renderDeckPlanToPptx(
             w: colW - 0.48,
             h: bodyH,
             fontFace: fontMain,
-            fontSize: cols === 3 ? 12 : 13,
+            fontSize: cardBodyFs,
             valign: 'top',
-            lineSpacingMultiple: 1.35,
+            lineSpacingMultiple: 1.34,
             margin: 0,
           },
         );
@@ -2462,7 +2821,12 @@ export async function renderDeckPlanToPptx(
             margin: 0,
           });
         }
-        slide.addText(`${p.bullets.length} ${plan.language === 'en' ? 'highlights' : '条重点'}`, {
+        const cardCountLabel = p.isReferenceOnly
+          ? plan.language === 'en'
+            ? 'Reference'
+            : '参考对比'
+          : `${p.bullets.length} ${plan.language === 'en' ? 'highlights' : '条重点'}`;
+        slide.addText(cardCountLabel, {
           x: cx + colW - 1.32,
           y: middleY + middleH - 0.42,
           w: 1.08,
@@ -2470,7 +2834,7 @@ export async function renderDeckPlanToPptx(
           fontFace: fontMain,
           fontSize: 10,
           bold: true,
-          color: palette.muted,
+          color: p.isReferenceOnly ? palette.accent : palette.muted,
           align: 'right',
           valign: 'middle',
           margin: 0,
@@ -2529,7 +2893,7 @@ export async function renderDeckPlanToPptx(
           valign: 'top',
           margin: 0,
         });
-        slide.addText(`${p.bullets.length} 条`, {
+        slide.addText(p.isReferenceOnly ? (plan.language === 'en' ? 'Ref' : '参考') : `${p.bullets.length} 条`, {
           x: cx + cardW - 0.92,
           y: cy + 0.12,
           w: 0.76,
@@ -2638,20 +3002,26 @@ export async function renderDeckPlanToPptx(
     const { paper, bullets, figure, partIdx, partTotal, globalIdx } = spec;
     const partSuffix = partTotal > 1 ? ` (${partIdx}/${partTotal})` : '';
     const slideTitle = `${paper.shortTitle}${partSuffix}`;
-    const kicker = `PAPER ${String(paper.paperIndex).padStart(2, '0')} · ${paper.citationLine}`;
+    const kicker = `${paper.isReferenceOnly ? 'REF' : 'PAPER'} ${String(paper.paperIndex).padStart(2, '0')} · ${paper.citationLine}`;
 
     addEditorialChrome(
       slide,
       slideTitle,
       kicker,
-      figure ? `${figure.label || `P.${figure.pageNum} 原文实图`}` : `${bullets.length} 条核心证据`,
+      figure
+        ? `${figure.label || `P.${figure.pageNum} 原文实图`}`
+        : paper.isReferenceOnly
+          ? plan.language === 'en'
+            ? 'Reference Study'
+            : '参考对比文献'
+          : `${bullets.length} 条核心证据`,
       paper.doi ? `DOI: ${paper.doi}` : paper.citationLine,
     );
     previews.push({
       index: slideIdx,
       title: slideTitle,
       kind: 'paper',
-      meta: `${figure ? '含论文原图 · ' : ''}${bullets.length} 条重点 · ${paper.citationLine}`,
+      meta: `${figure ? '含论文原图 · ' : ''}${paper.isReferenceOnly ? '参考对比 · ' : `${bullets.length} 条重点 · `}${paper.citationLine}`,
     });
 
     // Governing conclusion for this slide (avoid duplicating Part 1's takeaway verbatim on Part 2+, prefer clean translated bullet)
@@ -2738,7 +3108,11 @@ export async function renderDeckPlanToPptx(
       const innerPadX = 0.24;
       const innerW = textColW - innerPadX * 2;
       const count = Math.max(1, bullets.length);
-      const availPanelH = topZoneH - 0.32;
+      const hasBottomContextBlock =
+        count === 1 &&
+        Boolean(paper.abstractSnippet) &&
+        !isNearDuplicateText(paper.abstractSnippet || '', bullets[0]?.headline || '');
+      const availPanelH = hasBottomContextBlock ? topZoneH - 1.92 : topZoneH - 0.32;
 
       // Allocate vertical height proportionally to each bullet's actual text weight (prevents overlap & empty voids!)
       const weights = bullets.map((b) =>
@@ -2852,7 +3226,7 @@ export async function renderDeckPlanToPptx(
       });
 
       // If single-bullet slide still has ample bottom room and paper has abstractSnippet, add Paper Context block cleanly
-      if (count === 1 && paper.abstractSnippet && !isNearDuplicateText(paper.abstractSnippet, bullets[0]?.headline || '')) {
+      if (hasBottomContextBlock && paper.abstractSnippet) {
         const ctxY = BODY_TOP + topZoneH - 1.55;
         slide.addShape(pptx.ShapeType.line, {
           x: textX + innerPadX,

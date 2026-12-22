@@ -297,6 +297,23 @@ export interface StudioHighlightItem {
   createdAt: number;
 }
 
+export interface StudioReferenceEntry {
+  id: string;
+  docId: string;
+  sourcePath: string;
+  fileName: string;
+  zoteroItemKey?: string;
+  addedFrom: 'zotero' | 'local' | 'desktop';
+  roleNote?: string;
+  extractedTitle?: string;
+  extractedAbstract?: string;
+  extractedSnippet?: string;
+  extractedDoi?: string;
+  extractedYear?: string;
+  addedAt: number;
+  updatedAt: number;
+}
+
 export interface StudioPaperSummary {
   docId: string;
   sourcePath: string;
@@ -321,6 +338,11 @@ export interface StudioPaperSummary {
   hasCoverVisual?: boolean;
   figureCount?: number;
   visuals?: PaperVisualManifest;
+  isReferenceAdded?: boolean;
+  addedFrom?: 'zotero' | 'local' | 'desktop';
+  referenceRoleNote?: string;
+  referenceExcerpt?: string;
+  zoteroNoteSnippet?: string;
   highlights: StudioHighlightItem[];
 }
 
@@ -342,6 +364,8 @@ export interface MeetingSlidePaperSection {
   doi?: string;
   abstractSnippet?: string;
   tags?: string[];
+  isReferenceOnly?: boolean;
+  referenceRoleNote?: string;
   keyMetrics: string[];
   coreTakeaway: string;
   coverImage?: PaperVisualImage;

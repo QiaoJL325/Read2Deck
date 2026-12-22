@@ -10,8 +10,9 @@
 </head>
 <body>
   <div id="app-shell">
-    <!-- Hidden browser file input fallback (instant zero-blocking multi-PDF import) -->
+    <!-- Hidden browser file input fallbacks (instant zero-blocking multi-PDF import) -->
     <input id="hidden-file-input" type="file" accept=".pdf,application/pdf" multiple class="hidden" />
+    <input id="studio-file-input" type="file" accept=".pdf,application/pdf" multiple class="hidden" />
 
     <!-- Top Header Toolbar -->
     <header id="topbar">
@@ -220,7 +221,7 @@
                 <span class="welcome-z">Z</span>
               </div>
               <div class="welcome-title-col">
-                <h1>文献划词翻译阅读器 <span class="ver-badge">v1.5.0</span></h1>
+                <h1>文献划词翻译阅读器 <span class="ver-badge">v1.6.0</span></h1>
                 <p class="welcome-sub">侧栏学术 PDF 精读 · 鼠标拖选即刻翻译或直接向 AI 提问 · 与 Zotero 7 双向联动</p>
               </div>
             </div>
@@ -542,7 +543,7 @@
     <div id="settings-backdrop" class="modal-backdrop hidden">
       <div class="modal-card" role="dialog" aria-label="设置">
         <div class="modal-head">
-          <h2>翻译引擎、阅读体验与 Zotero 联动设置 <span class="ver-badge">v1.5.0</span></h2>
+          <h2>翻译引擎、阅读体验与 Zotero 联动设置 <span class="ver-badge">v1.6.0</span></h2>
           <button id="btn-settings-close" class="icon-btn">✕</button>
         </div>
         <div class="modal-body">
@@ -732,6 +733,77 @@
                 <button type="button" class="studio-color-chip active" data-studio-color="pink"><i style="background:#fb7185"></i>局限思考</button>
                 <button type="button" class="studio-color-chip active" data-studio-color="purple"><i style="background:#a78bfa"></i>背景启发</button>
               </div>
+            </div>
+
+            <!-- Add More Reference Papers Action Strip (Zotero / Desktop & Local PDFs) -->
+            <div class="studio-add-ref-bar">
+              <div class="studio-add-ref-label">
+                <span>📎 添加更多文献作为参考</span>
+                <small class="muted">支持未划重点的 Zotero 文献或桌面 PDF（自动提取摘要与原图）</small>
+              </div>
+              <div class="studio-add-ref-actions">
+                <button id="studio-btn-add-zotero" type="button" class="mini-btn mini-btn-zotero-soft" title="从本地 Zotero 文献库检索并勾选更多文献作为参考">
+                  <span class="z-badge z-badge-xs">Z</span> 从 Zotero 添加
+                </button>
+                <button id="studio-btn-add-local" type="button" class="mini-btn mini-btn-accent" title="从桌面、下载目录或本地任意文件夹添加更多 PDF 作为参考">
+                  📁 从桌面 / 本地添加
+                </button>
+              </div>
+            </div>
+
+            <!-- Inline Zotero Reference Picker -->
+            <div id="studio-zotero-picker" class="studio-ref-picker hidden">
+              <div class="studio-ref-picker-head">
+                <div class="studio-ref-picker-title">
+                  <span class="z-badge z-badge-sm">Z</span>
+                  <strong>从 Zotero 文献库添加参考文献</strong>
+                </div>
+                <div class="studio-ref-picker-head-actions">
+                  <button id="studio-z-confirm" type="button" class="mini-btn mini-btn-primary" disabled>添加已选 (0)</button>
+                  <button id="studio-z-close" type="button" class="icon-btn" title="收起 Zotero 选择器">✕</button>
+                </div>
+              </div>
+              <div class="studio-ref-picker-filters">
+                <input id="studio-z-search" type="search" placeholder="搜索标题、作者、期刊、年份、DOI、标签…" />
+                <select id="studio-z-collection" class="mini-select" title="按 Zotero 文集筛选">
+                  <option value="">全部文集</option>
+                </select>
+                <label class="studio-check-inline" title="仅显示含本地 PDF 附件的条目（含 PDF 可自动提取封面与原图）">
+                  <input id="studio-z-pdf-only" type="checkbox" />
+                  <span>仅含 PDF</span>
+                </label>
+              </div>
+              <div id="studio-z-status" class="studio-ref-picker-status">正在读取 Zotero 文献库…</div>
+              <div id="studio-z-list" class="studio-ref-picker-list"></div>
+            </div>
+
+            <!-- Inline Desktop / Local PDF Reference Picker -->
+            <div id="studio-local-picker" class="studio-ref-picker hidden">
+              <div class="studio-ref-picker-head">
+                <div class="studio-ref-picker-title">
+                  <span>📁</span>
+                  <strong>从桌面 / 本地添加参考 PDF</strong>
+                </div>
+                <div class="studio-ref-picker-head-actions">
+                  <button id="studio-local-refresh" type="button" class="link-btn">↻ 刷新桌面</button>
+                  <button id="studio-local-close" type="button" class="icon-btn" title="收起本地选择器">✕</button>
+                </div>
+              </div>
+              <div class="studio-local-picker-actions">
+                <button id="studio-local-native-pick" type="button" class="mini-btn mini-btn-primary" title="打开系统文件选择对话框（默认桌面，支持一次多选）">
+                  📂 系统文件选择器（多选）
+                </button>
+                <button id="studio-local-web-pick" type="button" class="mini-btn" title="使用网页选择器上传本地 PDF（零弹窗阻塞）">
+                  ⬆️ 网页选择器导入
+                </button>
+                <span id="studio-local-upload-status" class="studio-upload-status hidden"></span>
+              </div>
+              <div class="studio-local-path-row">
+                <input id="studio-local-path-input" type="text" placeholder='粘贴本地 PDF 路径（或直接将桌面 PDF 拖进此弹窗）' />
+                <button id="studio-local-path-add" type="button" class="mini-btn mini-btn-accent">添加路径</button>
+              </div>
+              <div class="studio-ref-picker-status">桌面与下载文件夹 PDF（点击右侧「+ 添加」直接纳入）</div>
+              <div id="studio-local-list" class="studio-ref-picker-list"></div>
             </div>
 
             <div id="studio-papers-list" class="studio-papers-list"></div>

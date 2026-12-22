@@ -169,28 +169,36 @@ function createMockZoteroLibrary(zoteroDir) {
     INSERT INTO items (itemID, itemTypeID, dateAdded, dateModified, clientDateModified, libraryID, key, version, synced) VALUES
       (10, 22, '2026-01-10 10:00:00', '2026-01-12 10:00:00', '2026-01-12 10:00:00', 1, 'PAPER001', 1, 1),
       (11, 3,  '2026-01-10 10:00:00', '2026-01-12 10:00:00', '2026-01-12 10:00:00', 1, 'PDFATT01', 1, 1),
-      (12, 28, '2026-01-11 10:00:00', '2026-01-11 10:00:00', '2026-01-11 10:00:00', 1, 'NOTE0001', 1, 1);
+      (12, 28, '2026-01-11 10:00:00', '2026-01-11 10:00:00', '2026-01-11 10:00:00', 1, 'NOTE0001', 1, 1),
+      (20, 22, '2026-01-15 10:00:00', '2026-01-16 10:00:00', '2026-01-16 10:00:00', 1, 'PAPER002', 1, 1);
 
-    INSERT INTO collectionItems (collectionID, itemID, orderIndex) VALUES (2, 10, 0);
+    INSERT INTO collectionItems (collectionID, itemID, orderIndex) VALUES (2, 10, 0), (1, 20, 0);
 
     INSERT INTO itemDataValues (valueID, value) VALUES
       (1, 'High-Efficiency Organic Solar Cells Processed from Green Solvents'),
       (2, '2025-05-01'),
       (3, 'Nature Energy'),
       (4, '10.1038/s41560-025-00001-0'),
-      (5, 'We demonstrate 20.8% power conversion efficiency using non-halogenated solvents.');
+      (5, 'We demonstrate 20.8% power conversion efficiency using non-halogenated solvents.'),
+      (6, 'Halogenated Solvent Benchmarks in Roll-to-Roll Organic Photovoltaics'),
+      (7, '2023-08-12'),
+      (8, 'Advanced Materials'),
+      (9, '10.1002/adma.202300002'),
+      (10, 'Chloroform and chlorobenzene remain standard lab benchmarks achieving 18.9% efficiency, yet toxicity limits industrial scaling.');
 
     INSERT INTO itemData (itemID, fieldID, valueID) VALUES
-      (10, 1, 1), (10, 2, 2), (10, 3, 3), (10, 4, 4), (10, 5, 5);
+      (10, 1, 1), (10, 2, 2), (10, 3, 3), (10, 4, 4), (10, 5, 5),
+      (20, 1, 6), (20, 2, 7), (20, 3, 8), (20, 4, 9), (20, 5, 10);
 
     INSERT INTO creators (creatorID, firstName, lastName, fieldMode) VALUES
       (1, 'Alex', 'Chen', 0),
-      (2, 'Li', 'Wang', 0);
+      (2, 'Li', 'Wang', 0),
+      (3, 'Maya', 'Lin', 0);
     INSERT INTO itemCreators (itemID, creatorID, creatorTypeID, orderIndex) VALUES
-      (10, 1, 1, 0), (10, 2, 1, 1);
+      (10, 1, 1, 0), (10, 2, 1, 1), (20, 3, 1, 0);
 
-    INSERT INTO tags (tagID, name) VALUES (1, 'OSCs'), (2, 'Green Solvent');
-    INSERT INTO itemTags (itemID, tagID, type) VALUES (10, 1, 0), (10, 2, 0);
+    INSERT INTO tags (tagID, name) VALUES (1, 'OSCs'), (2, 'Green Solvent'), (3, 'Baseline');
+    INSERT INTO itemTags (itemID, tagID, type) VALUES (10, 1, 0), (10, 2, 0), (20, 3, 0);
 
     INSERT INTO itemAttachments (itemID, parentItemID, linkMode, contentType, path) VALUES
       (11, 10, 0, 'application/pdf', 'storage:Chen - 2025 - High-Efficiency Organic Solar Cells.pdf');
@@ -208,7 +216,7 @@ function createMockZoteroLibrary(zoteroDir) {
     'Chen - 2025 - High-Efficiency Organic Solar Cells.pdf',
   );
   createMinimalValidPdf(pdfPath);
-  return { pdfPath, itemKey: 'PAPER001', attachmentKey: 'PDFATT01' };
+  return { pdfPath, itemKey: 'PAPER001', refItemKey: 'PAPER002', attachmentKey: 'PDFATT01' };
 }
 
 const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zpt-e2e-data-'));
@@ -230,7 +238,7 @@ try {
 
   console.log('2. Checking MCP App UI resource...');
   const resources = await client.listResources();
-  const appRes = resources.resources.find((r) => r.uri === 'ui://zotero-pdf-translator/app-v1.5.0.html');
+  const appRes = resources.resources.find((r) => r.uri === 'ui://zotero-pdf-translator/app-v1.6.0.html');
   assert.ok(appRes, 'Versioned UI resource must be registered');
   assert.equal(appRes.mimeType, 'text/html;profile=mcp-app');
   assert.ok(
@@ -265,6 +273,11 @@ try {
   assert.ok(html.includes('id="studio-theme-grid"'), 'Meeting PPT theme selector must be present');
   assert.ok(html.includes('data-theme-id="norman_editorial"'), 'Norman editorial default PPT theme must be present');
   assert.ok(html.includes('id="studio-include-visuals"'), 'Original PDF cover & figure extraction toggle must be present');
+  assert.ok(html.includes('id="studio-btn-add-zotero"'), 'Studio add-from-Zotero reference button must be present');
+  assert.ok(html.includes('id="studio-btn-add-local"'), 'Studio add-from-Desktop/local reference button must be present');
+  assert.ok(html.includes('id="studio-zotero-picker"'), 'Inline Studio Zotero reference picker must be present');
+  assert.ok(html.includes('id="studio-local-picker"'), 'Inline Studio local/Desktop reference picker must be present');
+  assert.ok(html.includes('id="studio-file-input"'), 'Dedicated Studio file input must be present');
   assert.ok(html.includes('id="studio-btn-generate"'), 'Meeting PPT generate button must be present');
   console.log(`   OK: app.html is ${(Buffer.byteLength(html, 'utf8') / (1024 * 1024)).toFixed(2)} MiB`);
 
@@ -272,7 +285,7 @@ try {
   const tools = await client.listTools();
   const openTool = tools.tools.find((t) => t.name === 'open_pdf_translator');
   assert.ok(openTool, 'open_pdf_translator must be registered');
-  assert.equal(openTool._meta?.ui?.resourceUri, 'ui://zotero-pdf-translator/app-v1.5.0.html');
+  assert.equal(openTool._meta?.ui?.resourceUri, 'ui://zotero-pdf-translator/app-v1.6.0.html');
   const entrypoints = openTool._meta?.['com.google.antigravity/ui']?.entrypoints;
   assert.ok(Array.isArray(entrypoints) && entrypoints.length === 2, 'aux_pane and global entrypoints required');
   assert.ok(tools.tools.some((t) => t.name === 'zotero_pdf_search'));
@@ -281,6 +294,9 @@ try {
   assert.ok(tools.tools.some((t) => t.name === 'reader_prepare_pdf_stream'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_save_paper_visuals'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_studio_list_papers'));
+  assert.ok(tools.tools.some((t) => t.name === 'reader_studio_add_references'));
+  assert.ok(tools.tools.some((t) => t.name === 'reader_studio_remove_reference'));
+  assert.ok(tools.tools.some((t) => t.name === 'reader_studio_update_reference'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_studio_generate'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_open_local_path'));
   assert.ok(tools.tools.some((t) => t.name === 'reader_delete_history'));
@@ -676,15 +692,59 @@ try {
   });
   assert.equal(saveFig.structuredContent.figureCount, 1);
 
-  // 9b. App Studio list & quick generate (bilingual + norman_editorial with embedded real visuals)
+  // 9b. Add extra reference papers directly inside Studio (1 Zotero metadata-only paper + 1 Desktop PDF with 0 highlights)
+  const desktopRefPdfPath = path.join(tmpUploadCopyDir, 'Zhang_2025_Desktop_Reference_Baseline.pdf');
+  createMinimalValidPdf(desktopRefPdfPath);
+
+  const addZRef = await client.callTool({
+    name: 'reader_studio_add_references',
+    arguments: {
+      zoteroKeys: [mock.refItemKey],
+      addedFrom: 'zotero',
+    },
+  });
+  assert.equal(addZRef.structuredContent.newlyAddedCount, 1, 'Should add Zotero reference paper');
+  const zRefDocId = addZRef.structuredContent.addedDocIds[0];
+  assert.ok(zRefDocId, 'Added Zotero reference must return canonical docId');
+
+  const addDeskRef = await client.callTool({
+    name: 'reader_studio_add_references',
+    arguments: {
+      paths: [desktopRefPdfPath],
+      addedFrom: 'desktop',
+    },
+  });
+  assert.equal(addDeskRef.structuredContent.newlyAddedCount, 1, 'Should add Desktop PDF reference paper');
+  const deskRefDocId = addDeskRef.structuredContent.addedDocIds[0];
+  assert.ok(deskRefDocId, 'Added Desktop reference must return canonical docId');
+
+  // Persist role note + extracted PDF abstract/snippet on Desktop reference paper
+  const updDeskRef = await client.callTool({
+    name: 'reader_studio_update_reference',
+    arguments: {
+      docId: deskRefDocId,
+      roleNote: '作为传统氯仿对照基线补充参考',
+      extractedTitle: 'Blade-Coated Non-Fullerene Acceptors with Controlled Crystallization',
+      extractedAbstract: 'Blade coating in ambient air yields 19.4% efficiency across 10 cm2 submodules with low morphological disorder.',
+      extractedSnippet: 'Conclusion: Controlled drying kinetics bridge spin-coating and scalable slot-die manufacturing.',
+      extractedDoi: '10.1002/aenm.202500123',
+      extractedYear: '2025',
+    },
+  });
+  assert.equal(updDeskRef.structuredContent.ok, true);
+
+  // App Studio list & quick generate (2 highlighted + 2 reference-only = 4 papers!)
   const studioList = await client.callTool({
     name: 'reader_studio_list_papers',
     arguments: { includeZoteroAnnotatedPapers: true },
   });
-  assert.ok(studioList.structuredContent.papers.length >= 2, 'Studio must list both highlighted papers');
+  assert.ok(studioList.structuredContent.papers.length >= 4, `Studio must list all 4 papers (2 highlighted + 2 references), got ${studioList.structuredContent.papers.length}`);
   const listedDoc1 = studioList.structuredContent.papers.find((p) => p.docId === doc.docId);
   assert.equal(listedDoc1?.hasCoverVisual, true, 'Listed paper should report cached cover visual');
   assert.equal(listedDoc1?.figureCount, 1, 'Listed paper should report cached figure count');
+  const listedDeskRef = studioList.structuredContent.papers.find((p) => p.docId === deskRefDocId);
+  assert.equal(listedDeskRef?.isReferenceAdded, true, 'Desktop reference must be flagged as referenceAdded');
+  assert.equal(listedDeskRef?.referenceRoleNote, '作为传统氯仿对照基线补充参考');
 
   const genRes = await client.callTool({
     name: 'reader_studio_generate',
@@ -692,6 +752,8 @@ try {
       papers: [
         { docId: doc.docId, sourcePath: doc.sourcePath, zoteroItemKey: mock.itemKey },
         { docId: doc2.docId, sourcePath: doc2.sourcePath },
+        { docId: zRefDocId, zoteroItemKey: mock.refItemKey, allowNoHighlights: true },
+        { docId: deskRefDocId, sourcePath: desktopRefPdfPath, allowNoHighlights: true },
       ],
       reportTitle: '光伏高效稳定器件前沿组会汇报',
       presenter: '测试课题组',
@@ -705,11 +767,11 @@ try {
   });
   const g = genRes.structuredContent;
   assert.equal(g.cancelled, false);
-  assert.equal(g.paperCount, 2);
+  assert.equal(g.paperCount, 4, `Expected 4 papers (2 highlighted + 2 references), got ${g.paperCount}`);
   assert.ok(g.highlightCount >= 4);
   assert.ok(g.pptPath && fs.existsSync(g.pptPath), 'PPTX file must be created');
   assert.ok(g.notesPath && fs.existsSync(g.notesPath), 'Structured notes MD must be created');
-  assert.ok(g.slideCount >= 6, `Expected >= 6 slides (cover + overview + 2 papers + comparison + synthesis + refs), got ${g.slideCount}`);
+  assert.ok(g.slideCount >= 8, `Expected >= 8 slides (cover + overview + 4 papers + comparison + synthesis + refs), got ${g.slideCount}`);
 
   // Validate real OOXML PPTX ZIP structure & content
   const pptBuf = fs.readFileSync(g.pptPath);
@@ -731,6 +793,8 @@ try {
   }
   assert.ok(allSlideXml.includes('光伏高效稳定器件前沿组会汇报'), 'Cover title must exist in slide XML');
   assert.ok(allSlideXml.includes('20.8%'), 'Extracted quantitative metric must appear on paper slide');
+  assert.ok(allSlideXml.includes('18.9%'), 'Reference Zotero paper metric must appear in slide XML');
+  assert.ok(allSlideXml.includes('作为传统氯仿对照基线补充参考'), 'Desktop reference role note must appear in slide XML');
   assert.ok(allSlideXml.includes('多篇文献横向对比矩阵'), 'Comparison matrix slide must be generated for >= 2 papers');
   assert.ok(!allSlideXml.includes('*Nature Energy*'), 'Markdown asterisks around journal names must be converted to real italic runs');
 
@@ -740,8 +804,19 @@ try {
   assert.ok(mdText.includes('## 二、入选文献总览表'));
   assert.ok(mdText.includes('## 三、多篇文献横向对比矩阵'));
   assert.ok(mdText.includes('## 四、分篇精读结构化笔记'));
+  assert.ok(mdText.includes('#### 参考文献核心摘要与要点'), 'Reference-only papers must render abstract/digest section in notes');
+  assert.ok(mdText.includes('作为传统氯仿对照基线补充参考'), 'Reference role note must appear in Markdown notes');
   assert.ok(mdText.includes('组会重点讨论：如何在封装层阻隔湿气？'));
   assert.ok(mdText.includes('## 六、参考文献'));
+
+  // 9b-2. Remove a manually added reference and verify highlighted papers stay intact
+  const rmRefRes = await client.callTool({
+    name: 'reader_studio_remove_reference',
+    arguments: { docId: deskRefDocId },
+  });
+  assert.equal(rmRefRes.structuredContent.ok, true);
+  assert.ok(!rmRefRes.structuredContent.papers.some((p) => p.docId === deskRefDocId), 'Removed Desktop reference must disappear from Studio list');
+  assert.ok(rmRefRes.structuredContent.papers.some((p) => p.docId === doc.docId), 'Highlighted papers must stay intact after removing a reference');
 
   // 9c. Model-visible translator_generate_meeting_ppt with AI-curated customPlan
   const aiGen = await client.callTool({
